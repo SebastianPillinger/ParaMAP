@@ -5,13 +5,36 @@ const km = (m) => (m < 1000 ? `${num(m)} m` : `${num(m / 1000, 2)} km`);
 
 const map = L.map("map").setView([47.6, 13.4], 8);
 L.control.scale({ imperial: false }).addTo(map);
-L.tileLayer("https://a.tile.opentopomap.org/{z}/{x}/{y}.png", {
-  maxZoom: 17,
-  attribution:
-    'Kartendaten: © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>-Mitwirkende, SRTM | ' +
-    'Darstellung: © <a href="https://opentopomap.org">OpenTopoMap</a> (CC-BY-SA) | ' +
-    'Höhen: <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md">Terrain Tiles</a>',
-}).addTo(map);
+map.attributionControl.addAttribution(
+  'Höhen: <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md">Terrain Tiles</a>');
+
+const OSM = '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>-Mitwirkende';
+const tiles = (url, maxNativeZoom, attribution, options) =>
+  L.tileLayer(url, { maxZoom: 19, maxNativeZoom, attribution, ...options });
+// basemap.at deckt nur Österreich ab.
+const austria = (layer, style, type, maxNativeZoom) =>
+  tiles(`https://mapsneu.wien.gv.at/basemap/${layer}/${style}/google3857/{z}/{y}/{x}.${type}`, maxNativeZoom,
+    'Datenquelle: <a href="https://basemap.at">basemap.at</a>',
+    { bounds: [[46.35877, 8.782379], [49.037872, 17.5]] });
+const labels = () => austria("bmapoverlay", "normal", "png", 19);
+
+const layers = {
+  "Topografisch": tiles("https://a.tile.opentopomap.org/{z}/{x}/{y}.png", 17,
+    `Kartendaten: ${OSM}, SRTM | Darstellung: © <a href="https://opentopomap.org">OpenTopoMap</a> (CC-BY-SA)`),
+  "Straßenkarte": tiles("https://tile.openstreetmap.org/{z}/{x}/{y}.png", 19, OSM),
+  "Luftbild (nur Österreich)": L.layerGroup([austria("bmaporthofoto30cm", "normal", "jpeg", 19), labels()]),
+  "Geländerelief (nur Österreich)": L.layerGroup([austria("bmapgelaende", "grau", "jpeg", 17), labels()]),
+};
+
+// Die gewählte Darstellung bleibt beim nächsten Öffnen erhalten, falls der Browser das Speichern erlaubt.
+const STORE = "kartendarstellung";
+let chosen = null;
+try { chosen = localStorage.getItem(STORE); } catch { /* ohne Speicher weiter */ }
+(Object.hasOwn(layers, chosen ?? "") ? layers[chosen] : layers["Topografisch"]).addTo(map);
+L.control.layers(layers, null, { collapsed: window.innerWidth <= 700 }).addTo(map);
+map.on("baselayerchange", (e) => {
+  try { localStorage.setItem(STORE, e.name); } catch { /* ohne Speicher weiter */ }
+});
 
 const line = L.polyline([], { color: "#c2185b", weight: 4, interactive: false }).addTo(map);
 // { marker, ground: Geländehöhe, custom: eigene Höhe } ; ground ist null, solange geladen wird.

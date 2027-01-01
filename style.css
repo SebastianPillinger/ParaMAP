@@ -28,7 +28,7 @@ dt.main { align-self: center; }
 #points .row { display: flex; align-items: center; gap: 6px; }
 #points .name { flex: 1; font-weight: 600; }
 #points .leg, #points .terrain { font-size: 13px; color: #55616d; }
-input { width: 76px; padding: 4px 6px; font: inherit; text-align: right; border: 1px solid #8b97a3; border-radius: 4px; }
+input[type="number"] { width: 76px; padding: 4px 6px; font: inherit; text-align: right; border: 1px solid #8b97a3; border-radius: 4px; }
 #wing { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
 #buttons { display: flex; gap: 8px; margin-bottom: 12px; }
 button { font: inherit; padding: 7px 10px; border: 1px solid #8b97a3; border-radius: 4px; background: #f4f6f8; cursor: pointer; }
