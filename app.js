@@ -57,7 +57,7 @@ const kk7 = (kind, maxNativeZoom, options) => tiles(kk7Url(kind), maxNativeZoom,
   '<a href="https://creativecommons.org/licenses/by-nc-sa/4.0/">CC-BY-NC-SA</a>',
   { tms: true, keepBuffer: 0, ...options });
 const thermals = kk7("thermals", 12, { opacity: 0.6, zIndex: 3 });
-const skyways = kk7("skyways", 13, { opacity: 0.7, zIndex: 4 });
+const skyways = kk7("skyways", 13, { opacity: 0.45, zIndex: 4 });
 const overlays = [
   { key: "gipfel", title: "Gipfelnamen", layer: peaks },
   ...(hosted ? [
