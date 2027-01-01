@@ -39,10 +39,12 @@
   // legs: [{ track: [{ d, ground }], target }], d in Metern ab Abschnittsbeginn. target ist die Höhe,
   // über der die Ankunft liegen soll. opts: ratio (Gleitzahl), reserve (m), launch (Start am Boden).
   // An jedem Punkt darf nachgestiegen werden. nonstop ist die Starthöhe, mit der es ohne reicht.
-  function plan(legs, { ratio, reserve, launch }) {
+  // Ein Abschnitt kann eigene Werte für ratio und speed über Grund haben (Wind, siehe task.js).
+  function plan(legs, { ratio: still, reserve, launch }) {
     let base = 0;
+    let sink = 0; // Höhe, die das Gleiten bis hierher kostet
     let nonstop = -Infinity;
-    const out = legs.map(({ track, target }, n) => {
+    const out = legs.map(({ track, target, ratio = still, speed }, n) => {
       const dist = track[track.length - 1].d;
       let depart = target + reserve + dist / ratio;
       let obstacle = null; // Entfernung zum Gelände, das die Höhe bestimmt; null: das Ziel bestimmt sie
@@ -56,12 +58,13 @@
           obstacle = d;
         }
       }
-      nonstop = Math.max(nonstop, depart + base / ratio);
-      const leg = { base, dist, depart, arrive: depart - dist / ratio, obstacle };
+      nonstop = Math.max(nonstop, depart + sink);
+      const leg = { base, dist, depart, arrive: depart - dist / ratio, obstacle, ratio, speed };
       base += dist;
+      sink += dist / ratio;
       return leg;
     });
-    return { legs: out, nonstop };
+    return { legs: out, nonstop, sink };
   }
 
   // Zeitlicher Ablauf des Flugs: gleiten, und an einem Punkt nur steigen, wenn die Höhe für den
@@ -76,7 +79,7 @@
     };
     legs.forEach((l, i) => {
       if (l.depart - h > 5) push("climb", i, l.base, l.base, l.depart, (l.depart - h) / climb);
-      push("glide", i, l.base, l.base + l.dist, h - l.dist / ratio, l.dist / speed);
+      push("glide", i, l.base, l.base + l.dist, h - l.dist / (l.ratio ?? ratio), l.dist / (l.speed ?? speed));
     });
     return { parts, time: t };
   }
