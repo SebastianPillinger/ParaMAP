@@ -5,8 +5,6 @@
   const RAD = Math.PI / 180;
   const MIN_Z = 8, MAX_Z = 16, DEM_Z = 14; // ab Zoom 15 wird nur noch das Luftbild feiner
   const FAR = 130000; // Sichtweite in Metern
-  const SPEED = 38 / 3.6; // Fluggeschwindigkeit, m/s
-  const CLIMB = 2; // angenommenes Steigen, m/s
   const ORTHO = "https://mapsneu.wien.gv.at/basemap/bmaporthofoto30cm/normal/google3857";
   const ORTHO_BOX = [46.35877, 8.782379, 49.037872, 17.5]; // Süd, West, Nord, Ost
   const small = matchMedia("(pointer: coarse)").matches;
@@ -140,7 +138,7 @@
     <div class="about" hidden>
       <p><b>Was stimmt:</b> Gelände, Gipfel, Flughöhe und Erdkrümmung sind im Maßstab 1:1, nichts ist überhöht. In Österreich weichen Gipfel im Gelände meist nur rund 2 m von der Karte ab, in 9 von 10 Fällen unter 9 m.</p>
       <p><b>Gröber im Ausland und direkt an der Grenze:</b> Dort sind Gipfel im Gelände typisch 35 m zu niedrig, manche über 85 m. Plan dort mehr Reserve ein. Die Zahl am Gipfelnamen ist die Höhe aus OpenStreetMap.</p>
-      <p><b>Was fehlt:</b> Wind, Thermik, Wolken, Lufträume, Seilbahnen, Leitungen, Bäume und Häuser. Die Strecke rechnet mit 38 km/h und deiner Gleitzahl. Reicht die Höhe nicht, steigst du am Punkt mit angenommenen 2 m/s. Ob es dort wirklich trägt, weiß die Ansicht nicht.</p>
+      <p><b>Was fehlt:</b> Thermik, Auf- und Abwinde, Wolken, Lufträume, Seilbahnen, Leitungen, Bäume und Häuser. Geflogen wird mit Gleitzahl, Geschwindigkeit und Wind aus der Planung. Reicht die Höhe nicht, steigst du am Punkt mit dem dort eingestellten Steigwert. Ob es dort wirklich trägt, weiß die Ansicht nicht.</p>
       <p><b>Bedienung:</b> Ziehen zum Umschauen, Mausrad oder zwei Finger zum Zoomen, Doppelklick schaut wieder nach vorn. Leertaste hält an. Beim Selbstfliegen lenkst du mit den Pfeiltasten, ↑ steigt, ↓ sinkt schneller.</p>
       <p>Nur zum Anschauen und Planen, nicht zum Navigieren.</p>
     </div>
@@ -167,7 +165,8 @@
       Gipfel: © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>, <a href="https://overturemaps.org" target="_blank" rel="noopener">Overture Maps</a></div>`;
 
   // stops: [{lat, lng, name, ground}], legs und plan wie in app.js (plan ist null bei nur einem Punkt).
-  async function open({ stops, legs, plan, start, ratio, reserve, store }) {
+  // speed und climb in m/s, wind: { from: Grad, speed: m/s }.
+  async function open({ stops, legs, plan, start, ratio, reserve, speed, climb, wind, store }) {
     await loadThree();
     const T = root.THREE;
     const box = document.createElement("div");
@@ -405,7 +404,7 @@
     }
 
     // ---- Strecke ----
-    const flight = plan && Geo.flight(plan.legs, start, { ratio, speed: SPEED, climb: CLIMB });
+    const flight = plan && Geo.flight(plan.legs, start, { ratio, speed, climb });
     const total = plan ? plan.legs[plan.legs.length - 1].base + plan.legs[plan.legs.length - 1].dist : 0;
     function onRoute(leg, d) {
       const l = plan.legs[leg], f = l.dist > 0 ? (d - l.base) / l.dist : 0, a = stops[leg], b = stops[leg + 1];
@@ -825,10 +824,13 @@
       state.bank += (steer * 0.5 - state.bank) * (1 - Math.exp(-dt * 4));
       if (!run) return;
       state.heading += state.bank * 0.9 * dt; // bewusst nicht mit dem Zeitraffer, sonst ist es nicht lenkbar
-      const d = SPEED * run;
-      state.lat += (d * Math.cos(state.heading)) / R / RAD;
-      state.lng += (d * Math.sin(state.heading)) / (R * Math.cos(state.lat * RAD)) / RAD;
-      state.h += ((keys.up ? 3 : 0) - (keys.down ? 4 : 0) - SPEED / ratio) * run;
+      // Der Schirm fliegt geradeaus durch die Luft, der Wind versetzt ihn.
+      const from = wind.from * RAD;
+      const north = (speed * Math.cos(state.heading) - wind.speed * Math.cos(from)) * run;
+      const east = (speed * Math.sin(state.heading) - wind.speed * Math.sin(from)) * run;
+      state.lat += north / R / RAD;
+      state.lng += east / (R * Math.cos(state.lat * RAD)) / RAD;
+      state.h += ((keys.up ? 3 : 0) - (keys.down ? 4 : 0) - speed / ratio) * run;
       state.h = Math.min(state.h, 6000);
       const g = heightAt(state.lat, state.lng);
       if (g && state.h < g.h + 2) {
@@ -903,7 +905,7 @@
       }
       const notes = [];
       if (state.landed) notes.push("Gelandet. Mit „Weiter“ geht es 100 m höher weiter.");
-      else if (!state.free && state.kind === "climb") notes.push("Hier fehlt Höhe: Du steigst mit angenommenen 2 m/s.");
+      else if (!state.free && state.kind === "climb") notes.push("Hier fehlt Höhe: Du steigst mit angenommenen " + num(climb, 1) + " m/s.");
       if (!austrian) notes.push("Gelände im Ausland gröber: Gipfel sind hier oft 35 m zu niedrig, manche über 85 m.");
       const text = notes.join(" ");
       if ($(".note").textContent !== text) $(".note").textContent = text;

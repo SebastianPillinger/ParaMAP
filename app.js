@@ -58,12 +58,17 @@ const kk7 = (kind, maxNativeZoom, options) => tiles(kk7Url(kind), maxNativeZoom,
   { tms: true, keepBuffer: 0, ...options });
 const thermals = kk7("thermals", 12, { opacity: 0.6, zIndex: 3 });
 const skyways = kk7("skyways", 13, { opacity: 0.45, zIndex: 4 });
+// Lufträume liegen unter der Strecke und lassen Klicks auf die Karte durch.
+map.createPane("air").style.zIndex = 350;
+const airLayer = L.layerGroup();
+if (store.get("luftraum") !== "aus") airLayer.addTo(map);
 const overlays = [
   { key: "gipfel", title: "Gipfelnamen", layer: peaks },
   ...(hosted ? [
     { key: "thermik", title: "Thermik", layer: thermals },
     { key: "flugwege", title: "Typische Flugwege", layer: skyways },
   ] : []),
+  { key: "luftraum", title: "Lufträume (aus deiner Datei)", layer: airLayer },
   { key: "orte", title: "Orte und Straßen (nur Österreich)", layer: labels },
 ];
 if (hosted && store.get("thermik") === "an") thermals.addTo(map);
@@ -93,8 +98,16 @@ map.attributionControl.addAttribution(
 const line = L.polyline([], { color: "#c2185b", weight: 4, interactive: false }).addTo(map);
 // Unsichtbare, breitere Linie darüber: ein Klick darauf fügt einen Zwischenpunkt ein.
 const hitLine = L.polyline([], { weight: 22, opacity: 0, bubblingMouseEvents: false }).addTo(map);
+const KINDS = { frei: "Freie Strecke", flach: "Flaches Dreieck", fai: "FAI-Dreieck" };
+const RADIUS = 400; // üblicher Zylinder, wenn kein eigener Radius gesetzt ist
+const routeButtons = [$("close-route"), $("reverse"), $("share"), $("qr"), $("save").querySelector("button"),
+  ...document.querySelectorAll("[data-export]")];
+let lastPlan = null; // letzte fertige Planung, für die Höhe der Windvorhersage
+let spaces = []; // geladene Lufträume
 const handles = []; // Plus-Griffe in der Mitte der Abschnitte; handles[i] gehört zu Abschnitt i
-// { marker, ground: Geländehöhe, custom: eigene Höhe, peak: Name des Gipfels an dieser Stelle }
+const faiLayer = L.layerGroup().addTo(map), cylinderLayer = L.layerGroup().addTo(map);
+// { marker, ground: Geländehöhe, custom: eigene Höhe, peak: Name des Gipfels an dieser Stelle,
+//   label: Name aus einer Datei, r: Zylinderradius, loose: custom kommt aus einer Datei }
 // ground ist null, solange geladen wird.
 const points = [];
 let profileRun = 0;
@@ -121,6 +134,9 @@ async function loadHeight(p) {
     const h = await elevation(pos.lat, pos.lng);
     if (!p.marker.getLatLng().equals(pos)) return; // inzwischen verschoben
     p.ground = h;
+    // Höhen aus Dateien sind meist Geländehöhen aus einer anderen Quelle
+    if (p.loose && Math.abs(p.custom - h) < 60) p.custom = null;
+    p.loose = false;
     showError("");
   } catch {
     showError("Die Geländehöhe konnte nicht geladen werden. Du kannst die Höhe unten selbst eintragen.");
@@ -129,16 +145,16 @@ async function loadHeight(p) {
 }
 
 // Setzt einen Punkt an Stelle `index` der Strecke, die folgenden rücken nach.
-function insert(latlng, index) {
+function insert(latlng, index, { h = null, r = null, name: label = null, loose = false } = {}) {
   const marker = L.marker(latlng, {
     draggable: true,
     icon: L.divIcon({ className: "pin", iconSize: [26, 26] }),
   }).addTo(map);
-  const p = { marker, ground: null, custom: null, peak: null };
+  const p = { marker, ground: null, custom: h, peak: null, label, r, loose };
   points.splice(index, 0, p);
   marker.on("drag", drawLine);
   marker.on("dragend", () => {
-    p.custom = null;
+    p.custom = p.label = null;
     loadHeight(p);
   });
   loadHeight(p);
@@ -194,7 +210,7 @@ $("clear").onclick = () => {
   showError("");
   render();
 };
-for (const id of ["ratio", "reserve"]) {
+for (const id of ["ratio", "reserve", "speed", "climb"]) {
   const saved = store.get(id);
   if (saved && Number(saved) >= 0) $(id).value = saved;
   $(id).oninput = () => {
@@ -207,9 +223,9 @@ $("fly").onclick = async () => {
     const { lat, lng } = p.marker.getLatLng();
     return { lat, lng, name: name(i), ground: p.ground ?? height(p) };
   });
-  const ratio = $("ratio").valueAsNumber > 0 ? $("ratio").valueAsNumber : 8;
+  const set = settings();
   const route = flightData ?? {
-    legs: [], plan: null, ratio, reserve: Math.max(0, $("reserve").valueAsNumber || 0),
+    legs: [], plan: null, ...set, ratio: set.ratio || 8,
     start: points[0].custom ?? points[0].ground + 100, // ohne eigene Höhe 100 m über dem Boden
   };
   $("fly").disabled = true;
@@ -228,14 +244,16 @@ function drawLine() {
   line.setLatLngs(route);
   hitLine.setLatLngs(route);
   placeHandles();
+  return drawCylinders();
 }
 
-const name = (i) => points[i].peak ?? (i === 0 ? "Start" : i === points.length - 1 ? "Ziel" : `Punkt ${i + 1}`);
+const name = (i) => points[i].label ?? points[i].peak ?? (i === 0 ? "Start" : i === points.length - 1 ? "Ziel" : `Punkt ${i + 1}`);
 const ratioText = (g) =>
   g.ratio ? `1 : ${num(g.ratio, 1)}` : g.drop < 0 ? "geht bergauf" : "kein Gefälle";
 
 function render() {
-  drawLine();
+  const tour = drawLine();
+  remembered();
   // Nur die Nummer ändern: ein neues Symbol beim Loslassen würde einen Klick auf die Karte auslösen.
   points.forEach((p, i) => (p.marker.getElement().textContent = i + 1));
   $("undo").disabled = $("clear").disabled = !points.length;
@@ -245,6 +263,10 @@ function render() {
   $("points").replaceChildren(...points.map((p, i) => row(p, i)));
   const run = ++profileRun;
   flightData = null;
+  lastPlan = null;
+  const result = points.length > 1 ? Task.score(points.map((p) => p.marker.getLatLng())) : null;
+  drawFai(result);
+  for (const b of routeButtons) b.disabled = points.length < 2;
   const single = points.length === 1 && height(points[0]) !== null;
   $("fly").textContent = points.length === 1 ? "Von hier in 3D losfliegen" : "Strecke in 3D abfliegen";
   $("fly").disabled = !single;
@@ -262,6 +284,10 @@ function render() {
     ["Gleitwinkel", g.angle === null ? "–" : `${num(g.angle, 1)}°`, true],
     ["Länge", km(g.dist)],
     ["Höhenunterschied", `${num(g.drop)} m`],
+    ...(tour ? [["Kürzester Weg durch die Zylinder", km(tour.dist)]] : []),
+    ["Flugzeit mit Steigen", "…"],
+    ...(result ? [[`${KINDS[result.kind]}${result.closed ? ", geschlossen" : ""}`,
+      `${num(result.points, 1)} Punkte`]] : []),
   ];
   $("total").replaceChildren(...rows.flatMap(([k, v, main]) => {
     const dt = document.createElement("dt"), dd = document.createElement("dd");
@@ -313,6 +339,18 @@ function row(p, i) {
   del.onclick = () => remove(p);
   box.append(label, input, "m", del);
   li.append(box);
+  if ($("cylinders").checked && i > 0) {
+    const field = document.createElement("label");
+    field.className = "radius";
+    const radius = document.createElement("input");
+    Object.assign(radius, { type: "number", min: 10, max: 100000, step: 10, value: p.r ?? RADIUS });
+    radius.onchange = () => {
+      p.r = radius.valueAsNumber > 0 ? radius.valueAsNumber : null;
+      render();
+    };
+    field.append("Zylinder, Radius (m)", radius);
+    li.append(field);
+  }
   if (p.custom !== null && p.ground !== null) {
     const t = document.createElement("div");
     t.className = "terrain";
@@ -336,35 +374,40 @@ function showProfile(on) {
 
 // Lädt das Gelände entlang der Strecke und rechnet die nötigen Abflughöhen aus.
 async function planRoute(run, g) {
-  const ratio = $("ratio").valueAsNumber;
-  const reserve = Math.max(0, $("reserve").valueAsNumber || 0);
-  if (!(ratio > 0)) {
+  const set = settings();
+  const { ratio, reserve } = set;
+  const fail = (text) => {
     $("plan").hidden = true;
+    $("hits").replaceChildren();
     redraw = null;
     $("profile").replaceChildren();
-    return verdict("bad", "Trag die Gleitzahl deines Schirms ein, um die Strecke zu planen.");
-  }
+    [...$("total").children].find((el) => el.textContent === "…")?.replaceChildren("–");
+    verdict("bad", text);
+  };
+  if (!(ratio > 0)) return fail("Trag die Gleitzahl deines Schirms ein, um die Strecke zu planen.");
+  const ground = points.slice(1).map((p, i) =>
+    Task.overGround(Task.bearing(points[i].marker.getLatLng(), p.marker.getLatLng()), set));
+  const stuck = ground.indexOf(null);
+  if (stuck >= 0)
+    return fail(`Bei ${num(set.wind.speed * 3.6)} km/h Wind kommst du auf dem Abschnitt ${stuck + 1} → ${stuck + 2} nicht voran.`);
   const step = Math.max(30, g.dist / 1500);
   let legs;
   try {
     legs = await Promise.all(points.slice(1).map(async (p, i) => {
       const s = Geo.samples(points[i].marker.getLatLng(), p.marker.getLatLng(), step, 3000);
-      const ground = await Promise.all(s.map((q) => elevation(q.lat, q.lng)));
-      return { track: s.map((q, k) => ({ d: q.d, ground: ground[k] })), target: height(p) };
+      const heights = await Promise.all(s.map((q) => elevation(q.lat, q.lng)));
+      return { track: s.map((q, k) => ({ ...q, ground: heights[k] })), target: height(p), ...ground[i] };
     }));
   } catch {
-    if (run !== profileRun) return;
-    $("plan").hidden = true;
-    redraw = null;
-    $("profile").replaceChildren();
-    return verdict("bad", "Das Gelände entlang der Strecke konnte nicht geladen werden.");
+    if (run === profileRun) fail("Das Gelände entlang der Strecke konnte nicht geladen werden.");
+    return;
   }
   if (run !== profileRun) return; // Linie wurde inzwischen geändert
 
   const start = height(points[0]);
   const plan = Geo.plan(legs, { ratio, reserve, launch: points[0].custom === null });
   const missing = plan.nonstop - start;
-  const arrival = start - g.dist / ratio - height(points[points.length - 1]);
+  const arrival = start - plan.sink - height(points[points.length - 1]);
   if (missing <= 5) {
     verdict("ok", `Vom Start mit ${num(start)} m geht es ohne Nachsteigen bis ans Ziel, ` +
       `Ankunft rund ${num(arrival)} m über dem Zielpunkt.`);
@@ -372,11 +415,20 @@ async function planRoute(run, g) {
     verdict("bad", `Ohne Nachsteigen müsstest du am Start auf ${num(plan.nonstop)} m sein, ` +
       `das sind ${num(missing)} m mehr als eingetragen.`);
   }
+  if (plan.legs.some((l) => l.depart > 4000))
+    $("verdict").textContent += " Mindestens ein Abschnitt ist für einen einzigen Gleitflug zu lang: Setz dort Zwischenpunkte, wo du Thermik erwartest.";
   $("plan").hidden = false;
   $("plan").tBodies[0].replaceChildren(...plan.legs.map((leg, i) => planRow(leg, i, legs[i], start, plan)));
-  flightData = { legs, plan, start, ratio, reserve };
+  flightData = { legs, plan, start, ...set };
+  lastPlan = plan;
+  const flight = Geo.flight(plan.legs, start, set);
+  const min = Math.round(flight.time / 60);
+  [...$("total").children].find((el) => el.textContent === "…")
+    ?.replaceChildren(`${Math.floor(min / 60)}:${String(min % 60).padStart(2, "0")} h`);
+  const air = airAlong(legs, plan, flight);
+  showHits(air);
   $("fly").disabled = false;
-  redraw = () => drawProfile(legs, plan, start, ratio);
+  redraw = () => drawProfile(legs, plan, start, air);
   redraw();
 }
 
@@ -395,6 +447,7 @@ function planRow(leg, i, { track }, start, plan) {
   const climb = leg.depart - (i === 0 ? start : plan.legs[i - 1].arrive);
   tr.append(
     cell(`${i + 1} → ${i + 2}`, km(leg.dist),
+      $("wind-speed").valueAsNumber > 0 && `${num(leg.speed * 3.6)} km/h, Gleitzahl ${num(leg.ratio, 1)} über Grund`,
       leg.obstacle > 0 && leg.obstacle < leg.dist && `Gelände bei ${km(leg.obstacle)} zählt`),
     cell(`${num(leg.depart)} m`, `${num(leg.depart - track[0].ground)} m ü. Grund`,
       climb > 5 && `${num(climb)} m steigen`),
@@ -402,7 +455,7 @@ function planRow(leg, i, { track }, start, plan) {
   return tr;
 }
 
-function drawProfile(legs, plan, start, ratio) {
+function drawProfile(legs, plan, start, air) {
   const svg = $("profile");
   const W = svg.clientWidth, H = svg.clientHeight;
   if (!W || !H) return;
@@ -412,7 +465,8 @@ function drawProfile(legs, plan, start, ratio) {
   const ground = legs.flatMap(({ track }, i) => track.map((q) => [plan.legs[i].base + q.d, q.ground]));
   const need = plan.legs.flatMap((l) => [[l.base, l.depart], [l.base + l.dist, l.arrive]]);
   const lo = Math.min(...ground.map((q) => q[1]));
-  const hi = Math.max(start, ...ground.map((q) => q[1]), ...need.map((q) => q[1]));
+  let hi = Math.max(start, ...ground.map((q) => q[1]), ...need.map((q) => q[1]));
+  if (air.length) hi += (hi - lo) * 0.15; // Platz, um Lufträume knapp darüber zu sehen
   const x = (d) => left + (d / (dist || 1)) * (W - left - right);
   const y = (h) => top + ((hi - h) / (hi - lo || 1)) * (H - top - bottom);
   const pts = (list) => list.map(([d, h]) => `${x(d).toFixed(1)},${y(h).toFixed(1)}`).join(" ");
@@ -426,10 +480,26 @@ function drawProfile(legs, plan, start, ratio) {
   svg.replaceChildren();
 
   add("polygon", { class: "ground", points: `${x(0)},${H - bottom} ${pts(ground)} ${x(dist)},${H - bottom}` });
+  for (const { space, spans } of air) for (const span of spans) {
+    const list = span.map((q) => ({ d: q.d, lo: Math.max(lo, Math.min(hi, q.lo)), hi: Math.max(lo, Math.min(hi, q.hi)) }));
+    if (!list.some((q) => q.hi > q.lo)) continue;
+    add("polygon", { class: `air ${space.level}`, points: pts([...list.map((q) => [q.d, q.hi]), ...list.reverse().map((q) => [q.d, q.lo])]) });
+  }
   // Eigener Gleitweg ab Start, bis er auf den Boden trifft
-  const hit = ground.find(([d, h]) => d >= 200 && start - d / ratio < h);
-  const end = hit ? hit[0] : dist;
-  add("polyline", { class: "wing", points: pts([[0, start], [end, start - end / ratio]]) });
+  const wing = [[0, start]];
+  let h = start;
+  glide: for (const [i, l] of plan.legs.entries()) {
+    for (const q of legs[i].track) {
+      const d = l.base + q.d, now = h - q.d / l.ratio;
+      if (d >= 200 && now < q.ground) {
+        wing.push([d, now]);
+        break glide;
+      }
+    }
+    h -= l.dist / l.ratio;
+    wing.push([l.base + l.dist, h]);
+  }
+  add("polyline", { class: "wing", points: pts(wing) });
 
   const stops = [0, ...plan.legs.map((l) => l.base + l.dist)];
   let free = -Infinity; // ab hier ist in der Namenszeile wieder Platz
@@ -460,3 +530,319 @@ function drawProfile(legs, plan, start, ratio) {
   add("text", { x: left, y: H - 4 }, "0");
   add("text", { x: W - right, y: H - 4, "text-anchor": "end" }, km(dist));
 }
+
+// ---- Wind, Tempo, Wertung, Zylinder ----
+function settings() {
+  const value = (id, fallback) => ($(id).valueAsNumber >= 0 ? $(id).valueAsNumber : fallback);
+  return {
+    ratio: $("ratio").valueAsNumber, reserve: value("reserve", 0),
+    speed: (value("speed", 0) || 38) / 3.6, climb: value("climb", 0) || 2,
+    wind: { from: value("wind-from", 0), speed: value("wind-speed", 0) / 3.6 },
+  };
+}
+const compass = (deg) => ["N", "NO", "O", "SO", "S", "SW", "W", "NW"][Math.round(deg / 45) % 8];
+function showWind() {
+  const { from, speed } = settings().wind;
+  $("wind-short").textContent = speed ? ` ${num(speed * 3.6)} km/h aus ${compass(from)}` : "";
+}
+for (const id of ["wind-from", "wind-speed"]) {
+  $(id).oninput = () => {
+    $("forecast-text").textContent = ""; // die Werte sind jetzt eigene
+    showWind();
+    render();
+  };
+}
+
+const LEVELS = [925, 900, 850, 800, 700, 600];
+{
+  const t = new Date();
+  if (t.getHours() >= 15) t.setDate(t.getDate() + 1);
+  const two = (v) => String(v).padStart(2, "0");
+  $("when").value = `${t.getFullYear()}-${two(t.getMonth() + 1)}-${two(t.getDate())}T13:00`;
+}
+$("forecast").onclick = async () => {
+  const say = (text) => ($("forecast-text").textContent = text);
+  const hour = $("when").value.slice(0, 13) + ":00";
+  if (!points.length || hour.length !== 16) return say("Wähl zuerst Tag und Uhrzeit.");
+  const box = L.latLngBounds(points.map((p) => p.marker.getLatLng())), mid = box.getCenter();
+  $("forecast").disabled = true;
+  say("Vorhersage wird geholt …");
+  try {
+    const legs = lastPlan?.legs;
+    const h = legs ? legs.reduce((sum, l) => sum + (l.depart + l.arrive) / 2, 0) / legs.length
+      : (await elevation(mid.lat, mid.lng)) + 1000;
+    const fields = LEVELS.flatMap((l) => ["wind_speed", "wind_direction", "geopotential_height"].map((v) => `${v}_${l}hPa`));
+    const url = "https://api.open-meteo.com/v1/forecast?" + new URLSearchParams({
+      latitude: mid.lat.toFixed(2), longitude: mid.lng.toFixed(2), hourly: [...fields, "wind_gusts_10m"].join(","),
+      wind_speed_unit: "ms", timezone: "auto", start_hour: hour, end_hour: hour,
+    });
+    const answer = await fetch(url);
+    if (!answer.ok) throw new Error("Anfrage abgelehnt");
+    const now = (await answer.json()).hourly;
+    const levels = LEVELS.map((l) => ({
+      h: now[`geopotential_height_${l}hPa`]?.[0], from: now[`wind_direction_${l}hPa`]?.[0], speed: now[`wind_speed_${l}hPa`]?.[0],
+    })).filter((l) => [l.h, l.from, l.speed].every(Number.isFinite));
+    if (!levels.length) throw new Error("keine Werte");
+    const wind = Task.windAt(levels, h);
+    $("wind-from").value = Math.round(wind.from) % 360;
+    $("wind-speed").value = Math.round(wind.speed * 3.6);
+    showWind();
+    render();
+    const gust = now.wind_gusts_10m?.[0];
+    say(`In ${num(Math.round(h / 50) * 50)} m: ${num(wind.speed * 3.6)} km/h aus ${compass(wind.from)}.` +
+      (Number.isFinite(gust) ? ` Böen am Boden bis ${num(gust * 3.6)} km/h.` : ""));
+  } catch {
+    say("Die Vorhersage ist nicht erreichbar. Möglich ist sie ab heute für rund zwei Wochen.");
+  }
+  $("forecast").disabled = !points.length;
+};
+
+// Grüne Bereiche für den dritten Wendepunkt: zum besten Dreieck, sonst zum letzten Abschnitt.
+function drawFai(result) {
+  faiLayer.clearLayers();
+  if (!$("fai").checked || points.length < 2) return;
+  const [a, b] = result?.corners ?? points.slice(-2).map((p) => p.marker.getLatLng());
+  for (const area of Task.faiAreas(a, b))
+    L.polygon(area, { interactive: false, color: "#1d7a46", weight: 1.5, fillOpacity: 0.13 }).addTo(faiLayer);
+}
+
+// Zeichnet die Zylinder und den kürzesten Weg. Liefert ihn, oder null ohne Zylinder.
+function drawCylinders() {
+  cylinderLayer.clearLayers();
+  if (!$("cylinders").checked || points.length < 2) return null;
+  const stops = points.map((p, i) => ({ ...p.marker.getLatLng(), r: i ? p.r ?? RADIUS : 0 }));
+  for (const s of stops) if (s.r)
+    L.circle(s, { radius: s.r, interactive: false, color: "#5b2a86", weight: 2, fillOpacity: 0.08 }).addTo(cylinderLayer);
+  const tour = Task.shortest(stops);
+  L.polyline(tour.path, { interactive: false, color: "#5b2a86", weight: 2.5, dashArray: "6 5" }).addTo(cylinderLayer);
+  return tour;
+}
+for (const id of ["fai", "cylinders"]) {
+  $(id).checked = store.get(id) === "an";
+  $(id).onchange = () => {
+    store.set(id, $(id).checked ? "an" : "aus");
+    render();
+  };
+}
+const route = () => points.map((p) => {
+  const { lat, lng } = p.marker.getLatLng();
+  return { lat, lng, h: p.custom, r: p.r, name: p.label, ground: p.ground, title: p.label ?? p.peak };
+});
+$("close-route").onclick = () => insert(points[0].marker.getLatLng(), points.length, { name: points[0].label });
+$("reverse").onclick = () => {
+  points.reverse();
+  render();
+};
+
+// ---- Lufträume ----
+const AIR_COLORS = { warn: "#b3261e", hint: "#a65f00" };
+function setAirspace(text, loaded) {
+  const { list, broken } = Airspace.parse(text);
+  if (!list.length) throw new Error("In der Datei sind keine lesbaren Lufträume.");
+  spaces = list;
+  airLayer.clearLayers();
+  const renderer = L.canvas({ pane: "air" });
+  for (const s of list) {
+    if (s.level === "free") continue;
+    const tip = document.createElement("div");
+    tip.textContent = `${s.name} (${s.kind}), ${s.floor.text} bis ${s.ceiling.text}`;
+    L.polygon(s.points, { renderer, pane: "air", color: AIR_COLORS[s.level], weight: 1.5, fillOpacity: 0.07 })
+      .bindTooltip(tip, { sticky: true }).addTo(airLayer);
+  }
+  const days = Math.floor((Date.now() - loaded) / 86400000);
+  $("air-short").textContent = ` ${num(list.length)} geladen`;
+  $("air-text").textContent = `Geladen am ${new Date(loaded).toLocaleDateString("de-AT")}. ` +
+    (days >= 28 ? "Die Daten ändern sich alle 28 Tage: Lade die aktuelle Datei. " : "") +
+    (broken ? `${broken} ${broken === 1 ? "Eintrag war" : "Einträge waren"} nicht lesbar und ${broken === 1 ? "fehlt" : "fehlen"}. ` : "") +
+    "Rot: Freigabe, Funk oder Verbot. Orange: andere, zum Beispiel Gefahrengebiete. Die Klassen E, F und G sind nicht eingezeichnet.";
+  $("air-clear").hidden = false;
+}
+function noAirspace() {
+  spaces = [];
+  airLayer.clearLayers();
+  $("air-short").textContent = "";
+  $("air-text").textContent = "Noch keine Lufträume geladen. Mit Datei siehst du sie auf der Karte und im Höhenprofil und wirst gewarnt, wenn deine Strecke hineinführt.";
+  $("air-clear").hidden = true;
+}
+$("air-clear").onclick = () => {
+  store.set("luftraumdatei", "");
+  noAirspace();
+  render();
+};
+
+// Vergleicht den geplanten Flug mit den Lufträumen.
+function airAlong(legs, plan, flight) {
+  if (!spaces.length) return [];
+  const track = flight.parts.filter((p) => p.kind === "glide").flatMap((p) => legs[p.leg].track.map((q, k, all) => {
+    const h = p.h0 + ((p.h1 - p.h0) * q.d) / (p.d1 - p.d0 || 1);
+    const climb = k === 0 && flight.parts.find((c) => c.kind === "climb" && c.leg === p.leg);
+    return { lat: q.lat, lng: q.lng, d: p.d0 + q.d, ground: q.ground, h: climb ? [climb.h0, h] : [h] };
+  }));
+  return Airspace.along(spaces, track);
+}
+function showHits(air) {
+  $("key-air").hidden = !air.length;
+  const item = (cls, text) => {
+    const li = document.createElement("li");
+    li.className = cls;
+    li.textContent = text;
+    return li;
+  };
+  const hit = air.filter((a) => a.hits.length).sort((a, b) => (a.space.level === "hint") - (b.space.level === "hint") || a.hits[0].from - b.hits[0].from);
+  $("hits").replaceChildren(...(!spaces.length ? [item("none", "Lufträume sind nicht geprüft, weil keine Datei geladen ist.")]
+    : !hit.length ? [item("none", "Die geplante Strecke berührt keinen der geladenen Lufträume.")]
+    : hit.map(({ space, hits }) => item(space.level,
+      `${space.name} (${space.kind}), ${space.floor.text} bis ${space.ceiling.text}: ` +
+      hits.map((h) => (h.to > h.from ? `km ${num(h.from / 1000, 1)} bis ${num(h.to / 1000, 1)}` : `bei km ${num(h.from / 1000, 1)}`)).join(", ") +
+      (space.timed ? ", nur zeitweise aktiv" : "")))));
+}
+
+// ---- Speichern, Teilen, Dateien ----
+function setRoute(list, set = {}, loose = false) {
+  points.splice(0).forEach((p) => p.marker.remove());
+  const fields = { g: "ratio", m: "reserve", v: "speed", c: "climb", w: "wind-from", k: "wind-speed" };
+  for (const k in fields) if (set[k] >= 0) $(fields[k]).value = set[k];
+  if (set.z !== undefined) $("cylinders").checked = set.z === 1;
+  showWind();
+  list.forEach((p, i) => insert([p.lat, p.lng], i, { h: p.h || null, r: p.r, name: /^Punkt \d+$/.test(p.name) ? null : p.name, loose: loose && !!p.h }));
+  if (list.length) map.fitBounds(L.latLngBounds(list.map((p) => [p.lat, p.lng])), { padding: [40, 40], maxZoom: 13 });
+  else render();
+}
+function hash(wind = true) {
+  const set = settings(), value = (id) => $(id).value;
+  return Files.toHash(route(), {
+    g: value("ratio"), m: value("reserve"), v: value("speed"), c: value("climb"), z: $("cylinders").checked ? 1 : 0,
+    ...(wind && set.wind.speed ? { w: value("wind-from"), k: value("wind-speed") } : {}),
+  });
+}
+let ready = false; // erst merken, wenn die letzte Strecke geladen ist
+function remembered() {
+  $("forecast").disabled = !points.length;
+  $("qr-box").hidden = $("share-link").hidden = true; // gehören zur alten Strecke
+  if (ready) store.set("strecke", points.length ? hash(false) : ""); // der Wind von heute gilt morgen nicht mehr
+}
+function savedRoutes() {
+  try { const list = JSON.parse(store.get("strecken") || "[]"); return Array.isArray(list) ? list : []; } catch { return []; }
+}
+function showSaved() {
+  $("saved").replaceChildren(...savedRoutes().map((s, i) => {
+    const li = document.createElement("li"), open = document.createElement("button"), del = document.createElement("button");
+    open.type = del.type = "button";
+    open.textContent = s.name;
+    open.onclick = () => openHash(s.hash);
+    del.textContent = "✕";
+    del.setAttribute("aria-label", `${s.name} löschen`);
+    del.onclick = () => {
+      store.set("strecken", JSON.stringify(savedRoutes().filter((_, k) => k !== i)));
+      showSaved();
+    };
+    li.append(open, del);
+    return li;
+  }));
+}
+$("save").onsubmit = (e) => {
+  e.preventDefault();
+  if (points.length < 2) return;
+  const title = $("save-name").value.trim() || `${name(0)} – ${name(points.length - 1)}`;
+  const list = [...savedRoutes().filter((s) => s.name !== title), { name: title, hash: hash(false) }];
+  store.set("strecken", JSON.stringify(list));
+  showError(savedRoutes().some((s) => s.name === title) ? "" : "Dein Browser erlaubt das Speichern nicht. Nimm stattdessen den Link.");
+  $("save-name").value = "";
+  showSaved();
+};
+function openHash(text) {
+  try {
+    const found = Files.fromHash(text);
+    if (found?.points.length) setRoute(found.points, found.settings);
+    return !!found?.points.length;
+  } catch (e) {
+    showError(e.message);
+    return false;
+  }
+}
+$("share").onclick = async () => {
+  const link = `${location.href.split("#")[0]}#${hash()}`;
+  $("share-link").value = link;
+  $("share-link").hidden = false;
+  $("share-link").select();
+  try {
+    await navigator.clipboard.writeText(link);
+    $("share").textContent = "Link kopiert";
+    setTimeout(() => ($("share").textContent = "Link kopieren"), 2000);
+  } catch { /* der Link steht markiert im Feld */ }
+};
+const exportList = () => route().map((p) => ({ ...p, name: p.title, h: p.h ?? (p.ground === null ? null : Math.round(p.ground)) }));
+for (const button of document.querySelectorAll("[data-export]")) {
+  button.onclick = () => {
+    const kind = button.dataset.export, title = `${name(0)} – ${name(points.length - 1)}`;
+    const text = { cup: Files.toCup, gpx: Files.toGpx, xctsk: Files.toXctsk }[kind](exportList(), title);
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([text], { type: "application/octet-stream" }));
+    a.download = `strecke.${kind}`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  };
+}
+$("qr").onclick = () => {
+  const box = $("qr-box");
+  try {
+    const qr = qrcode(0, "L");
+    qr.addData(Files.toQr(exportList(), $("cylinders").checked));
+    qr.make();
+    box.innerHTML = qr.createSvgTag({ cellSize: 4, margin: 16, scalable: true });
+  } catch {
+    box.textContent = "Die Strecke ist zu lang für einen QR-Code. Nimm die XCTSK-Datei.";
+  }
+  box.hidden = false;
+};
+
+async function openFile(file) {
+  if (!file) return;
+  try {
+    if (file.size > 20e6) throw new Error("Die Datei ist zu groß.");
+    const found = Files.read(Files.decode(await file.arrayBuffer()));
+    showError("");
+    if (found.route) {
+      if (found.route.length < 1) throw new Error("In der Datei ist keine Strecke gespeichert.");
+      setRoute(found.route, found.route.some((p) => p.r && p.r !== RADIUS) ? { z: 1 } : {}, true);
+      return;
+    }
+    const now = Date.now();
+    setAirspace(found.airspace, now);
+    store.set("luftraumdatei", `${now}\n${found.airspace}`);
+    if (store.get("luftraumdatei")?.startsWith(`${now}\n`) !== true)
+      $("air-text").textContent += " Der Browser konnte die Datei nicht speichern, lade sie beim nächsten Mal wieder.";
+    $("air").open = true;
+    render();
+  } catch (e) {
+    showError(e instanceof SyntaxError || e instanceof TypeError ? "Die Datei ist beschädigt oder unvollständig." : e.message);
+  }
+}
+$("load").onclick = $("air-load").onclick = () => $("file").click();
+$("file").onchange = async () => {
+  await openFile($("file").files[0]);
+  $("file").value = "";
+};
+document.addEventListener("dragover", (e) => e.preventDefault());
+document.addEventListener("drop", (e) => {
+  e.preventDefault();
+  openFile(e.dataTransfer.files[0]);
+});
+
+// ---- Start ----
+noAirspace();
+{
+  const saved = store.get("luftraumdatei") || "", cut = saved.indexOf("\n");
+  if (cut > 0) try { setAirspace(saved.slice(cut + 1), Number(saved.slice(0, cut))); } catch { noAirspace(); }
+}
+showSaved();
+function fromAddress() {
+  if (!location.hash.startsWith("#p=")) return false;
+  const ok = openHash(location.hash);
+  history.replaceState(null, "", location.pathname + location.search); // sonst käme sie bei jedem Neuladen wieder
+  return ok;
+}
+if (!fromAddress()) openHash(store.get("strecke") || "");
+window.addEventListener("hashchange", fromAddress);
+ready = true;
+render();
