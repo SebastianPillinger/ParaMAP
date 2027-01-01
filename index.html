@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gleitwinkel-Karte</title>
+<link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="map"></div>
+<aside id="panel">
+  <h1>Gleitwinkel-Karte</h1>
+  <p id="hint">Klick auf die Karte, um den Startpunkt zu setzen. Jeder weitere Klick verlängert die Linie.</p>
+  <p id="error" role="alert" hidden></p>
+  <section id="result" hidden>
+    <dl id="total"></dl>
+    <p id="verdict"></p>
+    <svg id="profile" role="img" aria-label="Höhenprofil mit Gleitlinie"></svg>
+    <p id="legend"><span class="key ground"></span>Gelände <span class="key line"></span>Linie zum Ziel <span class="key wing"></span>Dein Schirm</p>
+  </section>
+  <ol id="points"></ol>
+  <label id="wing">Gleitzahl deines Schirms
+    <input id="ratio" type="number" min="1" max="20" step="0.1" value="8"></label>
+  <div id="buttons">
+    <button id="undo" type="button" disabled>Letzten Punkt löschen</button>
+    <button id="clear" type="button" disabled>Alles löschen</button>
+  </div>
+  <p id="note">Ohne Wind, Auf- und Abwinde gerechnet. Die Geländehöhen können abweichen, Seile und Bäume fehlen. Nur zur Planung.</p>
+</aside>
+<script src="vendor/leaflet/leaflet.js"></script>
+<script src="geo.js"></script>
+<script src="elevation.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
