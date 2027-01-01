@@ -13,6 +13,7 @@ Oder das Repository herunterladen und `index.html` im Browser öffnen. Es brauch
 - **Streckenplanung:** Für jeden Abschnitt steht da, wie hoch du mindestens abfliegen musst, um über dem nächsten Punkt mit deiner Reserve anzukommen, auch wenn ein Berg dazwischen liegt. Das Höhenprofil zeigt diesen Flugweg grün und deinen Gleitweg ab Start blau.
 - Gleitzahl (Vorgabe 8) und Reserve (Vorgabe 100 m) sind frei wählbar.
 - Rechts oben schaltest du die Darstellung um und blendest Gipfelnamen sowie Orte und Straßen ein oder aus. Luftbild, Geländerelief, Orte und Straßen gibt es nur für Österreich, Gipfelnamen für die Alpen.
+- **Thermik** und **typische Flugwege** lassen sich dort ebenfalls zuschalten und nach Jahres- und Tageszeit filtern (nur auf der Webseite, nicht in der heruntergeladenen Fassung).
 
 ## Rechnung
 
@@ -26,6 +27,7 @@ Wind, Auf- und Abwinde sind nicht berücksichtigt. Hindernisse wie Seile und Bä
 - Straßenkarte: © [OpenStreetMap](https://www.openstreetmap.org/copyright)-Mitwirkende
 - Outdoor-Karte: [CyclOSM](https://www.cyclosm.org), Daten © OpenStreetMap-Mitwirkende
 - Gipfel: © OpenStreetMap-Mitwirkende über [Overture Maps](https://overturemaps.org), Ausgabe 2026-12-16 ([ODbL](https://opendatacommons.org/licenses/odbl/)), erzeugt mit `tools/build_peaks.py`
+- Thermik und Flugwege: [thermal.kk7.ch](https://thermal.kk7.ch) ([CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)), nur für nicht kommerzielle Nutzung
 - Farbrelief: aus den Höhendaten im Browser berechnet
 - Luftbild, Geländerelief, Orte und Straßen: Datenquelle [basemap.at](https://basemap.at) (CC BY 4.0)
 - Höhen: [Terrain Tiles](https://registry.opendata.aws/terrain-tiles) ([Quellenangaben](https://github.com/tilezen/joerd/blob/master/docs/attribution.md))

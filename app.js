@@ -40,11 +40,53 @@ const peaks = peakLayer();
 if (store.get("gipfel") !== "aus") peaks.addTo(map);
 labels.setZIndex(5); // immer über der Grundkarte
 if (store.get("orte") === "an") labels.addTo(map);
-L.control.layers(layers, { "Gipfelnamen": peaks, "Orte und Straßen (nur Österreich)": labels }, { collapsed: window.innerWidth <= 700 }).addTo(map);
+
+// Thermik und Flugwege von thermal.kk7.ch. Die Nutzungsregeln dort verlangen ?src=, erlauben nur
+// den nicht kommerziellen Gebrauch und verbieten das Laden auf Vorrat. Webseiten müssen einen gültigen
+// Referer senden. Das geht nur auf der veröffentlichten Seite, nicht bei lokal geöffneter Datei.
+const hosted = location.protocol !== "file:";
+const kk7Url = (kind) =>
+  `https://thermal.kk7.ch/tiles/${kind}_${$("season").value}_${$("daytime").value}/{z}/{x}/{y}.png` +
+  `?src=${location.hostname}`;
+for (const id of ["season", "daytime"]) {
+  const saved = store.get(id);
+  if ([...$(id).options].some((o) => o.value === saved)) $(id).value = saved;
+}
+const kk7 = (kind, maxNativeZoom, options) => tiles(kk7Url(kind), maxNativeZoom,
+  '<a href="https://thermal.kk7.ch">thermal.kk7.ch</a> ' +
+  '<a href="https://creativecommons.org/licenses/by-nc-sa/4.0/">CC-BY-NC-SA</a>',
+  { tms: true, keepBuffer: 0, ...options });
+const thermals = kk7("thermals", 12, { opacity: 0.6, zIndex: 3 });
+const skyways = kk7("skyways", 13, { opacity: 0.7, zIndex: 4 });
+const overlays = [
+  { key: "gipfel", title: "Gipfelnamen", layer: peaks },
+  ...(hosted ? [
+    { key: "thermik", title: "Thermik", layer: thermals },
+    { key: "flugwege", title: "Typische Flugwege", layer: skyways },
+  ] : []),
+  { key: "orte", title: "Orte und Straßen (nur Österreich)", layer: labels },
+];
+if (hosted && store.get("thermik") === "an") thermals.addTo(map);
+if (hosted && store.get("flugwege") === "an") skyways.addTo(map);
+const showKk7Options = () => {
+  $("kk7").hidden = !map.hasLayer(thermals) && !map.hasLayer(skyways);
+};
+showKk7Options();
+for (const id of ["season", "daytime"]) {
+  $(id).onchange = () => {
+    store.set(id, $(id).value);
+    thermals.setUrl(kk7Url("thermals"));
+    skyways.setUrl(kk7Url("skyways"));
+  };
+}
+L.control.layers(layers, Object.fromEntries(overlays.map((o) => [o.title, o.layer])), { collapsed: window.innerWidth <= 700 }).addTo(map);
 map.on("baselayerchange", (e) => store.set("kartendarstellung", e.name));
-const overlayKey = (e) => (e.layer === peaks ? "gipfel" : "orte");
-map.on("overlayadd", (e) => store.set(overlayKey(e), "an"));
-map.on("overlayremove", (e) => store.set(overlayKey(e), "aus"));
+const remember = (state) => (e) => {
+  store.set(overlays.find((o) => o.layer === e.layer).key, state);
+  showKk7Options();
+};
+map.on("overlayadd", remember("an"));
+map.on("overlayremove", remember("aus"));
 map.attributionControl.addAttribution(
   'Gipfel: © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>, <a href="https://overturemaps.org">Overture Maps</a>');
 
