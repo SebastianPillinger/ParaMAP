@@ -95,6 +95,7 @@ const line = L.polyline([], { color: "#c2185b", weight: 4, interactive: false })
 // ground ist null, solange geladen wird.
 const points = [];
 let profileRun = 0;
+let flightData = null; // geplante Strecke für den 3D-Flug
 let redraw = null; // zeichnet das Profil nach einer Größenänderung neu
 
 const height = (p) => p.custom ?? p.ground;
@@ -158,6 +159,25 @@ for (const id of ["ratio", "reserve"]) {
     render();
   };
 }
+$("fly").onclick = async () => {
+  const stops = points.map((p, i) => {
+    const { lat, lng } = p.marker.getLatLng();
+    return { lat, lng, name: name(i), ground: p.ground ?? height(p) };
+  });
+  const ratio = $("ratio").valueAsNumber > 0 ? $("ratio").valueAsNumber : 8;
+  const route = flightData ?? {
+    legs: [], plan: null, ratio, reserve: Math.max(0, $("reserve").valueAsNumber || 0),
+    start: points[0].custom ?? points[0].ground + 100, // ohne eigene Höhe 100 m über dem Boden
+  };
+  $("fly").disabled = true;
+  try {
+    await Flight3D.open({ ...route, stops, store });
+    showError("");
+  } catch (e) {
+    showError(e.message);
+  }
+  $("fly").disabled = false;
+};
 window.addEventListener("resize", () => redraw?.());
 
 function drawLine() {
@@ -177,6 +197,10 @@ function render() {
 
   $("points").replaceChildren(...points.map((p, i) => row(p, i)));
   const run = ++profileRun;
+  flightData = null;
+  const single = points.length === 1 && height(points[0]) !== null;
+  $("fly").textContent = points.length === 1 ? "Von hier in 3D losfliegen" : "Strecke in 3D abfliegen";
+  $("fly").disabled = !single;
   if (points.length < 2 || points.some((p) => height(p) === null)) {
     $("result").hidden = true;
     if (points.length < 2) showProfile(false);
@@ -303,6 +327,8 @@ async function planRoute(run, g) {
   }
   $("plan").hidden = false;
   $("plan").tBodies[0].replaceChildren(...plan.legs.map((leg, i) => planRow(leg, i, legs[i], start, plan)));
+  flightData = { legs, plan, start, ratio, reserve };
+  $("fly").disabled = false;
   redraw = () => drawProfile(legs, plan, start, ratio);
   redraw();
 }

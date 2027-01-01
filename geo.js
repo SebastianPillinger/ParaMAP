@@ -64,6 +64,31 @@
     return { legs: out, nonstop };
   }
 
+  // Zeitlicher Ablauf des Flugs: gleiten, und an einem Punkt nur steigen, wenn die Höhe für den
+  // nächsten Abschnitt nicht reicht. legs wie aus plan(), speed und climb in m/s.
+  function flight(legs, start, { ratio, speed, climb }) {
+    const parts = [];
+    let h = start, t = 0;
+    const push = (kind, leg, d0, d1, h1, time) => {
+      parts.push({ kind, leg, d0, d1, h0: h, h1, t0: t, t1: t + time });
+      h = h1;
+      t += time;
+    };
+    legs.forEach((l, i) => {
+      if (l.depart - h > 5) push("climb", i, l.base, l.base, l.depart, (l.depart - h) / climb);
+      push("glide", i, l.base, l.base + l.dist, h - l.dist / ratio, l.dist / speed);
+    });
+    return { parts, time: t };
+  }
+
+  // Zustand zur Zeit t: Abschnitt, Strecke ab Start (d) und Höhe (h).
+  function flightAt({ parts, time }, t) {
+    const at = Math.max(0, Math.min(time, t));
+    const p = parts.find((q) => at < q.t1) ?? parts[parts.length - 1];
+    const f = p.t1 > p.t0 ? (at - p.t0) / (p.t1 - p.t0) : 1;
+    return { kind: p.kind, leg: p.leg, d: p.d0 + (p.d1 - p.d0) * f, h: p.h0 + (p.h1 - p.h0) * f };
+  }
+
   // Lage eines Punkts im Höhenkachel-Raster: globale Pixelkoordinaten (Web Mercator, 256 px).
   function pixel(lat, lng, z) {
     const size = 256 * 2 ** z;
@@ -77,7 +102,7 @@
   // Terrarium-Kodierung: Höhe in Metern aus RGB.
   const decode = (r, g, b) => r * 256 + g + b / 256 - 32768;
 
-  const api = { distance, glide, samples, plan, pixel, decode };
+  const api = { distance, glide, samples, plan, flight, flightAt, pixel, decode };
   if (typeof module !== "undefined") module.exports = api;
   else root.Geo = api;
 })(this);

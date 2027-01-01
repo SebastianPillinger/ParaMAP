@@ -14,9 +14,15 @@
 
   function paint(ctx, img, z, lat) {
     ctx.drawImage(img, 0, 0, 256, 256);
-    const px = ctx.getImageData(0, 0, 256, 256), d = px.data;
+    const d = ctx.getImageData(0, 0, 256, 256).data;
     const h = new Float32Array(65536);
     for (let i = 0; i < 65536; i++) h[i] = Geo.decode(d[i * 4], d[i * 4 + 1], d[i * 4 + 2]);
+    shade(ctx, h, z, lat);
+  }
+
+  // Malt das Relief zu 256 x 256 Höhen.
+  function shade(ctx, h, z, lat) {
+    const px = ctx.createImageData(256, 256), d = px.data;
     const metres = (40075017 * Math.cos((lat * Math.PI) / 180)) / (256 * 2 ** z);
     const exaggerate = z >= 13 ? 1.2 : 1.2 + (13 - z) * 0.35; // kleine Maßstäbe wirken sonst flach
     for (let y = 0; y < 256; y++)
@@ -27,9 +33,10 @@
         const gy = ((h[y1 * 256 + x] - h[y0 * 256 + x]) / ((y1 - y0) * metres)) * exaggerate;
         // Licht aus Nordwest, 45° hoch
         const light = (0.5 * gx + 0.5 * gy + 0.7071) / Math.sqrt(1 + gx * gx + gy * gy);
-        const shade = 0.35 + 0.92 * Math.max(0, light);
+        const bright = 0.35 + 0.92 * Math.max(0, light);
         const i = y * 256 + x, c = Math.max(0, Math.min(4599, Math.round(h[i]))) * 3;
-        for (let k = 0; k < 3; k++) d[i * 4 + k] = Math.min(255, ramp[c + k] * shade);
+        for (let k = 0; k < 3; k++) d[i * 4 + k] = Math.min(255, ramp[c + k] * bright);
+        d[i * 4 + 3] = 255;
       }
     ctx.putImageData(px, 0, 0);
   }
@@ -51,5 +58,6 @@
       return tile;
     },
   });
+  root.reliefShade = shade;
   root.reliefLayer = (options) => new Relief(options);
 })(this);

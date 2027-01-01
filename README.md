@@ -15,6 +15,23 @@ Oder das Repository herunterladen und `index.html` im Browser öffnen. Es brauch
 - Rechts oben schaltest du die Darstellung um und blendest Gipfelnamen sowie Orte und Straßen ein oder aus. Luftbild, Geländerelief, Orte und Straßen gibt es nur für Österreich, Gipfelnamen für die Alpen.
 - **Thermik** und **typische Flugwege** lassen sich dort ebenfalls zuschalten und nach Jahres- und Tageszeit filtern (nur auf der Webseite, nicht in der heruntergeladenen Fassung).
 
+## Strecke in 3D abfliegen
+
+Der grüne Knopf öffnet die geplante Strecke als Flug in 3D, mit echtem Gelände im Maßstab 1:1, Erdkrümmung und den Namen der Gipfel, die von dort wirklich zu sehen sind. Mit nur einem Punkt startest du dort zum freien Flug.
+
+- **Ziehen** schaut sich um, **Mausrad** zoomt, **Doppelklick** schaut wieder nach vorn, **Leertaste** hält an.
+- „Selbst fliegen“ löst dich von der Strecke: lenken mit ← und →, ↑ steigt, ↓ sinkt schneller.
+- Geflogen wird mit 38 km/h und deiner Gleitzahl. Wo die Höhe für den nächsten Abschnitt fehlt, steigst du am Punkt mit angenommenen 2 m/s.
+- Luftbild gibt es für Österreich, sonst Farbrelief.
+
+**Genauigkeit** (720 zufällige Gipfel in und um Österreich, höchster Geländewert im Umkreis von rund 60 m gegen die Höhe in OpenStreetMap):
+
+| Höhendaten | mittlere Abweichung (Median) | 9 von 10 Gipfeln unter |
+|---|---|---|
+| Österreich, 10-m-Modell | 2 m | 9 m |
+| Kacheln an der Grenze | 23 m | 74 m |
+| Ausland, EU-DEM | 35 m, meist zu niedrig | 85 m |
+
 ## Rechnung
 
 Gleitzahl = horizontale Länge ÷ Höhenunterschied, Gleitwinkel = arctan(Höhenunterschied ÷ Länge). Die nötige Abflughöhe ist der größte Wert aus Geländehöhe + Reserve + Entfernung ÷ Gleitzahl entlang des Abschnitts. Beim Start vom Boden zählt das Gelände erst ab 200 m, und die Reserve wächst über den ersten Kilometer an.
@@ -31,6 +48,7 @@ Wind, Auf- und Abwinde sind nicht berücksichtigt. Hindernisse wie Seile und Bä
 - Farbrelief: aus den Höhendaten im Browser berechnet
 - Luftbild, Geländerelief, Orte und Straßen: Datenquelle [basemap.at](https://basemap.at) (CC BY 4.0)
 - Höhen: [Terrain Tiles](https://registry.opendata.aws/terrain-tiles) ([Quellenangaben](https://github.com/tilezen/joerd/blob/master/docs/attribution.md))
+- [three.js](https://threejs.org) 0.188 (MIT), liegt in `vendor/`, erzeugt mit `tools/build_three.sh`
 - [Leaflet](https://leafletjs.com) 1.9.4 (BSD-2-Clause), liegt in `vendor/`
 
 ## Tests

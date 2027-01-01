@@ -55,6 +55,7 @@ select { padding: 4px; font: inherit; }
 #buttons { display: flex; gap: 8px; margin-bottom: 12px; }
 button { font: inherit; padding: 7px 10px; border: 1px solid #8b97a3; border-radius: 4px; background: #f4f6f8; cursor: pointer; }
 button:disabled { opacity: .5; cursor: default; }
+#fly { width: 100%; margin-bottom: 14px; font-weight: 600; color: #fff; background: #1d7a46; border-color: #1d7a46; }
 #note { font-size: 13px; color: #55616d; }
 .pin { display: grid; place-items: center; border-radius: 50%; background: #c2185b; color: #fff; border: 2px solid #fff; box-shadow: 0 1px 4px #0008; font: 600 12px system-ui, sans-serif; }
 @media (max-width: 700px) {
