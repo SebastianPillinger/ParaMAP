@@ -8,7 +8,14 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<div id="map"></div>
+<main>
+  <div id="map"></div>
+  <figure id="profile-box" hidden>
+    <svg id="profile" role="img" aria-label="Höhenprofil mit nötigem Flugweg"></svg>
+    <figcaption><span class="key ground"></span>Gelände <span class="key need"></span>Nötiger Flugweg mit Reserve
+      <span class="key wing"></span>Dein Gleitweg ab Start</figcaption>
+  </figure>
+</main>
 <aside id="panel">
   <h1>Gleitwinkel-Karte</h1>
   <p id="hint">Klick auf die Karte, um den Startpunkt zu setzen. Jeder weitere Klick verlängert die Linie.</p>
@@ -16,12 +23,16 @@
   <section id="result" hidden>
     <dl id="total"></dl>
     <p id="verdict"></p>
-    <svg id="profile" role="img" aria-label="Höhenprofil mit Gleitlinie"></svg>
-    <p id="legend"><span class="key ground"></span>Gelände <span class="key line"></span>Linie zum Ziel <span class="key wing"></span>Dein Schirm</p>
+    <table id="plan">
+      <thead><tr><th>Abschnitt</th><th>Abflug mind.</th><th>Ankunft</th></tr></thead>
+      <tbody></tbody>
+    </table>
   </section>
-  <ol id="points"></ol>
-  <label id="wing">Gleitzahl deines Schirms
+  <label>Gleitzahl deines Schirms
     <input id="ratio" type="number" min="1" max="20" step="0.1" value="8"></label>
+  <label>Reserve über Gelände (m)
+    <input id="reserve" type="number" min="0" max="2000" step="10" value="100"></label>
+  <ol id="points"></ol>
   <div id="buttons">
     <button id="undo" type="button" disabled>Letzten Punkt löschen</button>
     <button id="clear" type="button" disabled>Alles löschen</button>
@@ -31,6 +42,9 @@
 <script src="vendor/leaflet/leaflet.js"></script>
 <script src="geo.js"></script>
 <script src="elevation.js"></script>
+<script src="peaks/index.js"></script>
+<script src="peaks.js"></script>
+<script src="relief.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

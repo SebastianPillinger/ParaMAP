@@ -16,30 +16,44 @@ const austria = (layer, style, type, maxNativeZoom) =>
   tiles(`https://mapsneu.wien.gv.at/basemap/${layer}/${style}/google3857/{z}/{y}/{x}.${type}`, maxNativeZoom,
     'Datenquelle: <a href="https://basemap.at">basemap.at</a>',
     { bounds: [[46.35877, 8.782379], [49.037872, 17.5]] });
-const labels = () => austria("bmapoverlay", "normal", "png", 19);
+const labels = austria("bmapoverlay", "normal", "png", 19);
 
 const layers = {
   "Topografisch": tiles("https://a.tile.opentopomap.org/{z}/{x}/{y}.png", 17,
     `Kartendaten: ${OSM}, SRTM | Darstellung: © <a href="https://opentopomap.org">OpenTopoMap</a> (CC-BY-SA)`),
+  "Farbrelief": reliefLayer({ maxZoom: 19, maxNativeZoom: 14 }),
+  "Outdoor (Wege und Radrouten)": tiles("https://a.tile-cyclosm.openstreetmap.fr/cyclosm/{z}/{x}/{y}.png", 19,
+    `<a href="https://www.cyclosm.org">CyclOSM</a> | Kartendaten: ${OSM}`),
   "Straßenkarte": tiles("https://tile.openstreetmap.org/{z}/{x}/{y}.png", 19, OSM),
-  "Luftbild (nur Österreich)": L.layerGroup([austria("bmaporthofoto30cm", "normal", "jpeg", 19), labels()]),
-  "Geländerelief (nur Österreich)": L.layerGroup([austria("bmapgelaende", "grau", "jpeg", 17), labels()]),
+  "Luftbild (nur Österreich)": austria("bmaporthofoto30cm", "normal", "jpeg", 19),
+  "Geländerelief (nur Österreich)": austria("bmapgelaende", "grau", "jpeg", 17),
 };
 
-// Die gewählte Darstellung bleibt beim nächsten Öffnen erhalten, falls der Browser das Speichern erlaubt.
-const STORE = "kartendarstellung";
-let chosen = null;
-try { chosen = localStorage.getItem(STORE); } catch { /* ohne Speicher weiter */ }
-(Object.hasOwn(layers, chosen ?? "") ? layers[chosen] : layers["Topografisch"]).addTo(map);
-L.control.layers(layers, null, { collapsed: window.innerWidth <= 700 }).addTo(map);
-map.on("baselayerchange", (e) => {
-  try { localStorage.setItem(STORE, e.name); } catch { /* ohne Speicher weiter */ }
-});
+// Einstellungen bleiben beim nächsten Öffnen erhalten, falls der Browser das Speichern erlaubt.
+const store = {
+  get(key) { try { return localStorage.getItem(key); } catch { return null; } },
+  set(key, value) { try { localStorage.setItem(key, value); } catch { /* ohne Speicher weiter */ } },
+};
+const chosen = store.get("kartendarstellung") ?? "";
+(Object.hasOwn(layers, chosen) ? layers[chosen] : layers["Topografisch"]).addTo(map);
+const peaks = peakLayer();
+if (store.get("gipfel") !== "aus") peaks.addTo(map);
+labels.setZIndex(5); // immer über der Grundkarte
+if (store.get("orte") === "an") labels.addTo(map);
+L.control.layers(layers, { "Gipfelnamen": peaks, "Orte und Straßen (nur Österreich)": labels }, { collapsed: window.innerWidth <= 700 }).addTo(map);
+map.on("baselayerchange", (e) => store.set("kartendarstellung", e.name));
+const overlayKey = (e) => (e.layer === peaks ? "gipfel" : "orte");
+map.on("overlayadd", (e) => store.set(overlayKey(e), "an"));
+map.on("overlayremove", (e) => store.set(overlayKey(e), "aus"));
+map.attributionControl.addAttribution(
+  'Gipfel: © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>, <a href="https://overturemaps.org">Overture Maps</a>');
 
 const line = L.polyline([], { color: "#c2185b", weight: 4, interactive: false }).addTo(map);
-// { marker, ground: Geländehöhe, custom: eigene Höhe } ; ground ist null, solange geladen wird.
+// { marker, ground: Geländehöhe, custom: eigene Höhe, peak: Name des Gipfels an dieser Stelle }
+// ground ist null, solange geladen wird.
 const points = [];
 let profileRun = 0;
+let redraw = null; // zeichnet das Profil nach einer Größenänderung neu
 
 const height = (p) => p.custom ?? p.ground;
 const showError = (text) => {
@@ -50,7 +64,13 @@ const showError = (text) => {
 async function loadHeight(p) {
   const pos = p.marker.getLatLng();
   p.ground = null;
+  p.peak = null;
   render();
+  peakNear(pos, 150).then((found) => {
+    if (!found || !points.includes(p) || !p.marker.getLatLng().equals(pos)) return;
+    p.peak = found;
+    render();
+  });
   try {
     const h = await elevation(pos.lat, pos.lng);
     if (!p.marker.getLatLng().equals(pos)) return; // inzwischen verschoben
@@ -67,7 +87,7 @@ map.on("click", (e) => {
     draggable: true,
     icon: L.divIcon({ className: "pin", iconSize: [26, 26] }),
   }).addTo(map);
-  const p = { marker, ground: null, custom: null };
+  const p = { marker, ground: null, custom: null, peak: null };
   points.push(p);
   marker.on("drag", drawLine);
   marker.on("dragend", () => {
@@ -88,13 +108,21 @@ $("clear").onclick = () => {
   showError("");
   render();
 };
-$("ratio").oninput = render;
+for (const id of ["ratio", "reserve"]) {
+  const saved = store.get(id);
+  if (saved && Number(saved) >= 0) $(id).value = saved;
+  $(id).oninput = () => {
+    store.set(id, $(id).value);
+    render();
+  };
+}
+window.addEventListener("resize", () => redraw?.());
 
 function drawLine() {
   line.setLatLngs(points.map((p) => p.marker.getLatLng()));
 }
 
-const name = (i) => (i === 0 ? "Start" : i === points.length - 1 ? "Ziel" : `Punkt ${i + 1}`);
+const name = (i) => points[i].peak ?? (i === 0 ? "Start" : i === points.length - 1 ? "Ziel" : `Punkt ${i + 1}`);
 const ratioText = (g) =>
   g.ratio ? `1 : ${num(g.ratio, 1)}` : g.drop < 0 ? "geht bergauf" : "kein Gefälle";
 
@@ -106,9 +134,12 @@ function render() {
   $("hint").hidden = points.length > 1;
 
   $("points").replaceChildren(...points.map((p, i) => row(p, i)));
-  $("result").hidden = true;
   const run = ++profileRun;
-  if (points.length < 2 || points.some((p) => height(p) === null)) return;
+  if (points.length < 2 || points.some((p) => height(p) === null)) {
+    $("result").hidden = true;
+    if (points.length < 2) showProfile(false);
+    return;
+  }
 
   const dist = points.slice(1).reduce(
     (sum, p, i) => sum + Geo.distance(points[i].marker.getLatLng(), p.marker.getLatLng()), 0);
@@ -127,9 +158,9 @@ function render() {
     return [dt, dd];
   }));
   verdict("", "Gelände entlang der Linie wird geprüft …");
-  $("profile").replaceChildren();
   $("result").hidden = false;
-  checkTerrain(run, g);
+  showProfile(true);
+  planRoute(run, g);
 }
 
 function row(p, i) {
@@ -183,74 +214,134 @@ function verdict(cls, text) {
   $("verdict").textContent = text;
 }
 
-// Vergleicht das Gelände mit dem Gleitweg des eigenen Schirms oder, wenn der nicht reicht,
-// mit der geraden Linie vom Start zum Ziel.
-async function checkTerrain(run, g) {
-  const track = [];
-  let base = 0;
-  const step = Math.max(30, g.dist / 400);
-  for (let i = 1; i < points.length; i++) {
-    const s = Geo.samples(points[i - 1].marker.getLatLng(), points[i].marker.getLatLng(), step, 400);
-    track.push(...s.map((q) => ({ ...q, d: q.d + base })));
-    base += s[s.length - 1].d;
-  }
-  const h0 = height(points[0]);
-  let ground = null;
-  try {
-    ground = await Promise.all(track.map((q) => elevation(q.lat, q.lng)));
-  } catch { /* unten gemeldet */ }
-  if (run !== profileRun) return; // Linie wurde inzwischen geändert
-
-  const own = $("ratio").valueAsNumber;
-  const reach = g.ratio !== null && own >= g.ratio;
-  let text = g.ratio === null
-    ? "Das Ziel liegt nicht tiefer als der Start und ist im Gleitflug nicht erreichbar."
-    : !(own > 0) ? "Trag die Gleitzahl deines Schirms ein, um die Reichweite zu prüfen."
-    : reach ? `Die Höhe reicht mit Gleitzahl ${num(own, 1)}, Ankunft rund ${num(g.drop - g.dist / own)} m über dem Zielpunkt.`
-    : `Die Höhe reicht mit Gleitzahl ${num(own, 1)} nicht, es fehlen rund ${num(g.dist / own - g.drop)} m Höhe.`;
-  let ok = reach;
-  if (!ground) {
-    ok = false;
-    text += " Das Gelände dazwischen konnte nicht geprüft werden.";
-  } else {
-    const line = track.map((q) => h0 - (g.drop * q.d) / (g.dist || 1));
-    const wing = own > 0 ? track.map((q) => h0 - q.d / own) : null;
-    const path = reach ? wing : line;
-    // Am Start und am Ziel berührt der Weg den Boden. Ein flacher Startplatz soll nicht warnen,
-    // deshalb zählt Gelände erst, sobald der Weg frei ist, spätestens aber nach 200 m.
-    const free = track.findIndex((q, i) => ground[i] < path[i] - 5 || q.d > 200);
-    const hit = track.findIndex((q, i) =>
-      free >= 0 && i >= free && ground[i] > path[i] + 5 && q.d < g.dist - 50);
-    if (hit >= 0) {
-      ok = false;
-      text += ` Achtung: ${reach ? "Dein Gleitweg" : "Die Linie zum Ziel"} trifft nach ${km(track[hit].d)} auf Gelände.`;
-    }
-    drawProfile(track, ground, line, wing, g.dist);
-  }
-  verdict(ok ? "ok" : "bad", text);
+function showProfile(on) {
+  if (!on) redraw = null;
+  if ($("profile-box").hidden === !on) return;
+  $("profile-box").hidden = !on;
+  map.invalidateSize({ pan: false }); // die Karte wird kleiner oder größer
 }
 
-function drawProfile(track, ground, line, wing, dist) {
-  const W = 308, H = 130, left = 50, bottom = 18, top = 8;
-  const all = [...ground, ...line, ...(wing || [])];
-  const lo = Math.min(...all), hi = Math.max(...all);
-  const x = (d) => left + (d / (dist || 1)) * (W - left - 6);
-  const y = (h) => top + ((hi - h) / (hi - lo || 1)) * (H - top - bottom);
-  const pts = (hs) => hs.map((h, i) => `${x(track[i].d).toFixed(1)},${y(h).toFixed(1)}`).join(" ");
+// Lädt das Gelände entlang der Strecke und rechnet die nötigen Abflughöhen aus.
+async function planRoute(run, g) {
+  const ratio = $("ratio").valueAsNumber;
+  const reserve = Math.max(0, $("reserve").valueAsNumber || 0);
+  if (!(ratio > 0)) {
+    $("plan").hidden = true;
+    redraw = null;
+    $("profile").replaceChildren();
+    return verdict("bad", "Trag die Gleitzahl deines Schirms ein, um die Strecke zu planen.");
+  }
+  const step = Math.max(30, g.dist / 1500);
+  let legs;
+  try {
+    legs = await Promise.all(points.slice(1).map(async (p, i) => {
+      const s = Geo.samples(points[i].marker.getLatLng(), p.marker.getLatLng(), step, 3000);
+      const ground = await Promise.all(s.map((q) => elevation(q.lat, q.lng)));
+      return { track: s.map((q, k) => ({ d: q.d, ground: ground[k] })), target: height(p) };
+    }));
+  } catch {
+    if (run !== profileRun) return;
+    $("plan").hidden = true;
+    redraw = null;
+    $("profile").replaceChildren();
+    return verdict("bad", "Das Gelände entlang der Strecke konnte nicht geladen werden.");
+  }
+  if (run !== profileRun) return; // Linie wurde inzwischen geändert
+
+  const start = height(points[0]);
+  const plan = Geo.plan(legs, { ratio, reserve, launch: points[0].custom === null });
+  const missing = plan.nonstop - start;
+  const arrival = start - g.dist / ratio - height(points[points.length - 1]);
+  if (missing <= 5) {
+    verdict("ok", `Vom Start mit ${num(start)} m geht es ohne Nachsteigen bis ans Ziel, ` +
+      `Ankunft rund ${num(arrival)} m über dem Zielpunkt.`);
+  } else {
+    verdict("bad", `Ohne Nachsteigen müsstest du am Start auf ${num(plan.nonstop)} m sein, ` +
+      `das sind ${num(missing)} m mehr als eingetragen.`);
+  }
+  $("plan").hidden = false;
+  $("plan").tBodies[0].replaceChildren(...plan.legs.map((leg, i) => planRow(leg, i, legs[i], start, plan)));
+  redraw = () => drawProfile(legs, plan, start, ratio);
+  redraw();
+}
+
+function planRow(leg, i, { track }, start, plan) {
+  const tr = document.createElement("tr");
+  const cell = (main, ...notes) => {
+    const td = document.createElement("td");
+    td.append(main, ...notes.filter(Boolean).map((t) => {
+      const small = document.createElement("small");
+      small.textContent = t;
+      return small;
+    }));
+    return td;
+  };
+  // Was am Ausgangspunkt fehlt: am Start gegenüber der eigenen Höhe, sonst gegenüber der Ankunft davor.
+  const climb = leg.depart - (i === 0 ? start : plan.legs[i - 1].arrive);
+  tr.append(
+    cell(`${i + 1} → ${i + 2}`, km(leg.dist),
+      leg.obstacle > 0 && leg.obstacle < leg.dist && `Gelände bei ${km(leg.obstacle)} zählt`),
+    cell(`${num(leg.depart)} m`, `${num(leg.depart - track[0].ground)} m ü. Grund`,
+      climb > 5 && `${num(climb)} m steigen`),
+    cell(`${num(leg.arrive)} m`, `${num(leg.arrive - track[track.length - 1].ground)} m ü. Grund`));
+  return tr;
+}
+
+function drawProfile(legs, plan, start, ratio) {
   const svg = $("profile");
-  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  const W = svg.clientWidth, H = svg.clientHeight;
+  if (!W || !H) return;
+  const left = 52, right = 12, top = 30, bottom = 18;
+  const last = plan.legs[plan.legs.length - 1];
+  const dist = last.base + last.dist;
+  const ground = legs.flatMap(({ track }, i) => track.map((q) => [plan.legs[i].base + q.d, q.ground]));
+  const need = plan.legs.flatMap((l) => [[l.base, l.depart], [l.base + l.dist, l.arrive]]);
+  const lo = Math.min(...ground.map((q) => q[1]));
+  const hi = Math.max(start, ...ground.map((q) => q[1]), ...need.map((q) => q[1]));
+  const x = (d) => left + (d / (dist || 1)) * (W - left - right);
+  const y = (h) => top + ((hi - h) / (hi - lo || 1)) * (H - top - bottom);
+  const pts = (list) => list.map(([d, h]) => `${x(d).toFixed(1)},${y(h).toFixed(1)}`).join(" ");
   const add = (tag, attrs, text) => {
     const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
     for (const k in attrs) el.setAttribute(k, attrs[k]);
     if (text) el.textContent = text;
     svg.append(el);
   };
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
   svg.replaceChildren();
+
   add("polygon", { class: "ground", points: `${x(0)},${H - bottom} ${pts(ground)} ${x(dist)},${H - bottom}` });
-  add("polyline", { class: "line", points: pts(line) });
-  if (wing) add("polyline", { class: "wing", points: pts(wing) });
-  add("text", { x: left - 4, y: top + 8, "text-anchor": "end" }, `${num(hi)} m`);
-  add("text", { x: left - 4, y: H - bottom, "text-anchor": "end" }, `${num(lo)} m`);
+  // Eigener Gleitweg ab Start, bis er auf den Boden trifft
+  const hit = ground.find(([d, h]) => d >= 200 && start - d / ratio < h);
+  const end = hit ? hit[0] : dist;
+  add("polyline", { class: "wing", points: pts([[0, start], [end, start - end / ratio]]) });
+
+  const stops = [0, ...plan.legs.map((l) => l.base + l.dist)];
+  let free = -Infinity; // ab hier ist in der Namenszeile wieder Platz
+  stops.forEach((d, i) => {
+    add("line", { class: "post", x1: x(d), x2: x(d), y1: 14, y2: H - bottom });
+    const end = i === stops.length - 1;
+    const room = end ? x(d) - free : x(stops[i + 1]) - x(d);
+    const full = `${i + 1} ${name(i)}`;
+    const label = full.length * 6.2 < room - 30 ? full : String(i + 1);
+    add("text", { x: x(d), y: 10, "text-anchor": i === 0 ? "start" : end ? "end" : "middle" }, label);
+    free = x(d) + (i === 0 ? 1 : 0.5) * label.length * 6.2;
+  });
+  plan.legs.forEach((l, i) => {
+    add("polyline", { class: "need", points: pts([[l.base, l.depart], [l.base + l.dist, l.arrive]]) });
+    const before = plan.legs[i - 1];
+    if (before && l.depart > before.arrive)
+      add("line", { class: "climb", x1: x(l.base), x2: x(l.base), y1: y(before.arrive), y2: y(l.depart) });
+  });
+  let labelEnd = -Infinity;
+  plan.legs.forEach((l) => {
+    add("circle", { class: "dot", cx: x(l.base), cy: y(l.depart), r: 4 });
+    if (x(l.base) < labelEnd) return;
+    add("text", { class: "height", x: x(l.base) + 7, y: y(l.depart) - 4 }, `${num(l.depart)} m`);
+    labelEnd = x(l.base) + 60;
+  });
+  add("text", { x: left - 6, y: top + 8, "text-anchor": "end" }, `${num(hi)} m`);
+  add("text", { x: left - 6, y: H - bottom, "text-anchor": "end" }, `${num(lo)} m`);
   add("text", { x: left, y: H - 4 }, "0");
-  add("text", { x: W - 6, y: H - 4, "text-anchor": "end" }, km(dist));
+  add("text", { x: W - right, y: H - 4, "text-anchor": "end" }, km(dist));
 }

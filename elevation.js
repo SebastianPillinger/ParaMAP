@@ -1,7 +1,8 @@
 // Geländehöhen aus den freien "Terrain Tiles" (AWS Open Data).
+const ELEVATION_TILES = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium";
+
 (function (root) {
   const Z = 14; // ca. 6,5 m pro Pixel in den Alpen
-  const URL = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium";
   const cache = new Map();
 
   function tile(x, y) {
@@ -18,7 +19,7 @@
           resolve(ctx.getImageData(0, 0, 256, 256).data);
         };
         img.onerror = () => reject(new Error("Höhendaten nicht erreichbar"));
-        img.src = `${URL}/${Z}/${key}.png`;
+        img.src = `${ELEVATION_TILES}/${Z}/${key}.png`;
       });
       p.catch(() => cache.delete(key)); // später erneut versuchen
       cache.set(key, p);

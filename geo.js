@@ -35,6 +35,35 @@
     }));
   }
 
+  // Rückwärts gerechnete Abflughöhen, damit man über jedem nächsten Punkt mit Reserve ankommt.
+  // legs: [{ track: [{ d, ground }], target }], d in Metern ab Abschnittsbeginn. target ist die Höhe,
+  // über der die Ankunft liegen soll. opts: ratio (Gleitzahl), reserve (m), launch (Start am Boden).
+  // An jedem Punkt darf nachgestiegen werden. nonstop ist die Starthöhe, mit der es ohne reicht.
+  function plan(legs, { ratio, reserve, launch }) {
+    let base = 0;
+    let nonstop = -Infinity;
+    const out = legs.map(({ track, target }, n) => {
+      const dist = track[track.length - 1].d;
+      let depart = target + reserve + dist / ratio;
+      let obstacle = null; // Entfernung zum Gelände, das die Höhe bestimmt; null: das Ziel bestimmt sie
+      for (const { d, ground } of track) {
+        // Vom Startplatz weg baut sich der Abstand zum Hang erst auf: die Reserve wächst über 1 km.
+        const near = n === 0 && launch;
+        if (near && d > 0 && d < 200) continue;
+        const need = ground + reserve * (near ? Math.min(1, d / 1000) : 1) + d / ratio;
+        if (need > depart + 0.5) {
+          depart = need;
+          obstacle = d;
+        }
+      }
+      nonstop = Math.max(nonstop, depart + base / ratio);
+      const leg = { base, dist, depart, arrive: depart - dist / ratio, obstacle };
+      base += dist;
+      return leg;
+    });
+    return { legs: out, nonstop };
+  }
+
   // Lage eines Punkts im Höhenkachel-Raster: globale Pixelkoordinaten (Web Mercator, 256 px).
   function pixel(lat, lng, z) {
     const size = 256 * 2 ** z;
@@ -48,7 +77,7 @@
   // Terrarium-Kodierung: Höhe in Metern aus RGB.
   const decode = (r, g, b) => r * 256 + g + b / 256 - 32768;
 
-  const api = { distance, glide, samples, pixel, decode };
+  const api = { distance, glide, samples, plan, pixel, decode };
   if (typeof module !== "undefined") module.exports = api;
   else root.Geo = api;
 })(this);

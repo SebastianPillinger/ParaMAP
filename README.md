@@ -10,19 +10,24 @@ Oder das Repository herunterladen und `index.html` im Browser öffnen. Es brauch
 
 - **Klick** auf die Karte setzt einen Punkt, **Ziehen** verschiebt ihn.
 - Die Geländehöhe wird automatisch geladen. Du kannst sie überschreiben, zum Beispiel mit deiner Flughöhe.
-- Das Höhenprofil vergleicht den Gleitweg deines Schirms mit dem Gelände und warnt, wenn ein Hang im Weg ist.
-- Rechts oben schaltest du die Darstellung um: topografisch, Straßenkarte, Luftbild oder Geländerelief (die letzten zwei nur für Österreich).
-- Die Gleitzahl deines Schirms lässt sich einstellen (Vorgabe 8).
+- **Streckenplanung:** Für jeden Abschnitt steht da, wie hoch du mindestens abfliegen musst, um über dem nächsten Punkt mit deiner Reserve anzukommen, auch wenn ein Berg dazwischen liegt. Das Höhenprofil zeigt diesen Flugweg grün und deinen Gleitweg ab Start blau.
+- Gleitzahl (Vorgabe 8) und Reserve (Vorgabe 100 m) sind frei wählbar.
+- Rechts oben schaltest du die Darstellung um und blendest Gipfelnamen sowie Orte und Straßen ein oder aus. Luftbild, Geländerelief, Orte und Straßen gibt es nur für Österreich, Gipfelnamen für die Alpen.
 
 ## Rechnung
 
-Gleitzahl = horizontale Länge ÷ Höhenunterschied, Gleitwinkel = arctan(Höhenunterschied ÷ Länge). Wind, Auf- und Abwinde sind nicht berücksichtigt. Hindernisse wie Seile und Bäume fehlen. Die Karte dient nur zur Planung.
+Gleitzahl = horizontale Länge ÷ Höhenunterschied, Gleitwinkel = arctan(Höhenunterschied ÷ Länge). Die nötige Abflughöhe ist der größte Wert aus Geländehöhe + Reserve + Entfernung ÷ Gleitzahl entlang des Abschnitts. Beim Start vom Boden zählt das Gelände erst ab 200 m, und die Reserve wächst über den ersten Kilometer an.
+
+Wind, Auf- und Abwinde sind nicht berücksichtigt. Hindernisse wie Seile und Bäume fehlen. Die Karte dient nur zur Planung.
 
 ## Quellen
 
 - Karte: [OpenTopoMap](https://opentopomap.org) (CC-BY-SA), Daten © [OpenStreetMap](https://www.openstreetmap.org/copyright)-Mitwirkende, SRTM
 - Straßenkarte: © [OpenStreetMap](https://www.openstreetmap.org/copyright)-Mitwirkende
-- Luftbild, Geländerelief und Beschriftung: Datenquelle [basemap.at](https://basemap.at) (CC BY 4.0)
+- Outdoor-Karte: [CyclOSM](https://www.cyclosm.org), Daten © OpenStreetMap-Mitwirkende
+- Gipfel: © OpenStreetMap-Mitwirkende über [Overture Maps](https://overturemaps.org), Ausgabe 2026-12-16 ([ODbL](https://opendatacommons.org/licenses/odbl/)), erzeugt mit `tools/build_peaks.py`
+- Farbrelief: aus den Höhendaten im Browser berechnet
+- Luftbild, Geländerelief, Orte und Straßen: Datenquelle [basemap.at](https://basemap.at) (CC BY 4.0)
 - Höhen: [Terrain Tiles](https://registry.opendata.aws/terrain-tiles) ([Quellenangaben](https://github.com/tilezen/joerd/blob/master/docs/attribution.md))
 - [Leaflet](https://leafletjs.com) 1.9.4 (BSD-2-Clause), liegt in `vendor/`
 
