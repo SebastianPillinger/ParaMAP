@@ -91,6 +91,9 @@ map.attributionControl.addAttribution(
   'Gipfel: © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>, <a href="https://overturemaps.org">Overture Maps</a>');
 
 const line = L.polyline([], { color: "#c2185b", weight: 4, interactive: false }).addTo(map);
+// Unsichtbare, breitere Linie darüber: ein Klick darauf fügt einen Zwischenpunkt ein.
+const hitLine = L.polyline([], { weight: 22, opacity: 0, bubblingMouseEvents: false }).addTo(map);
+const handles = []; // Plus-Griffe in der Mitte der Abschnitte; handles[i] gehört zu Abschnitt i
 // { marker, ground: Geländehöhe, custom: eigene Höhe, peak: Name des Gipfels an dieser Stelle }
 // ground ist null, solange geladen wird.
 const points = [];
@@ -124,20 +127,60 @@ async function loadHeight(p) {
   render();
 }
 
-map.on("click", (e) => {
-  const marker = L.marker(e.latlng, {
+// Setzt einen Punkt an Stelle `index` der Strecke, die folgenden rücken nach.
+function insert(latlng, index) {
+  const marker = L.marker(latlng, {
     draggable: true,
     icon: L.divIcon({ className: "pin", iconSize: [26, 26] }),
   }).addTo(map);
   const p = { marker, ground: null, custom: null, peak: null };
-  points.push(p);
+  points.splice(index, 0, p);
   marker.on("drag", drawLine);
   marker.on("dragend", () => {
     p.custom = null;
     loadHeight(p);
   });
   loadHeight(p);
+}
+
+map.on("click", (e) => insert(e.latlng, points.length));
+hitLine.on("click", (e) => {
+  const at = points.map((p) => map.latLngToLayerPoint(p.marker.getLatLng()));
+  let best = 1, min = Infinity;
+  for (let i = 1; i < at.length; i++) {
+    const d = L.LineUtil.pointToSegmentDistance(e.layerPoint, at[i - 1], at[i]);
+    if (d < min) { min = d; best = i; }
+  }
+  insert(e.latlng, best);
 });
+
+function addHandle() {
+  const handle = L.marker([0, 0], {
+    draggable: true, keyboard: false, zIndexOffset: -500, title: "Zwischenpunkt einfügen",
+    icon: L.divIcon({ className: "plus", html: "+", iconSize: [22, 22] }),
+  }).addTo(map);
+  const index = () => handles.indexOf(handle) + 1;
+  handle.on("click", () => insert(handle.getLatLng(), index()));
+  handle.on("drag", () => {
+    const route = points.map((p) => p.marker.getLatLng());
+    route.splice(index(), 0, handle.getLatLng());
+    line.setLatLngs(route);
+  });
+  handle.on("dragend", () => insert(handle.getLatLng(), index()));
+  handles.push(handle);
+}
+
+// Die Griffe werden weiterverwendet statt neu angelegt, sonst ginge der Klick beim Loslassen an die Karte.
+function placeHandles() {
+  const at = points.map((p) => map.latLngToLayerPoint(p.marker.getLatLng()));
+  while (handles.length < at.length - 1) addHandle();
+  while (handles.length > Math.max(0, at.length - 1)) handles.pop().remove();
+  handles.forEach((handle, i) => {
+    handle.setLatLng(map.layerPointToLatLng(at[i].add(at[i + 1]).divideBy(2)));
+    handle.getElement().hidden = at[i].distanceTo(at[i + 1]) < 70; // sonst verdeckt er die Punkte
+  });
+}
+map.on("zoomend", placeHandles);
 
 function remove(p) {
   p.marker.remove();
@@ -161,7 +204,10 @@ for (const id of ["ratio", "reserve"]) {
 window.addEventListener("resize", () => redraw?.());
 
 function drawLine() {
-  line.setLatLngs(points.map((p) => p.marker.getLatLng()));
+  const route = points.map((p) => p.marker.getLatLng());
+  line.setLatLngs(route);
+  hitLine.setLatLngs(route);
+  placeHandles();
 }
 
 const name = (i) => points[i].peak ?? (i === 0 ? "Start" : i === points.length - 1 ? "Ziel" : `Punkt ${i + 1}`);
@@ -174,6 +220,7 @@ function render() {
   points.forEach((p, i) => (p.marker.getElement().textContent = i + 1));
   $("undo").disabled = $("clear").disabled = !points.length;
   $("hint").hidden = points.length > 1;
+  $("insert-hint").hidden = points.length < 2;
 
   $("points").replaceChildren(...points.map((p, i) => row(p, i)));
   const run = ++profileRun;
