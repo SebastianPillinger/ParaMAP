@@ -9,6 +9,7 @@ Im Browser: https://sebastianpillinger.github.io/ParaMAP/
 Oder das Repository herunterladen und `index.html` im Browser öffnen. Es braucht keine Installation, aber eine Internetverbindung.
 
 - **Klick** auf die Karte setzt einen Punkt, **Ziehen** verschiebt ihn.
+- **Zwischenpunkt:** auf die Linie klicken oder das Plus in der Mitte eines Abschnitts an die gewünschte Stelle ziehen. Die folgenden Punkte bleiben erhalten.
 - Die Geländehöhe wird automatisch geladen. Du kannst sie überschreiben, zum Beispiel mit deiner Flughöhe.
 - **Streckenplanung:** Für jeden Abschnitt steht da, wie hoch du mindestens abfliegen musst, um über dem nächsten Punkt mit deiner Reserve anzukommen, auch wenn ein Berg dazwischen liegt. Das Höhenprofil zeigt diesen Flugweg grün und deinen Gleitweg ab Start blau.
 - Gleitzahl (Vorgabe 8) und Reserve (Vorgabe 100 m) sind frei wählbar.
