@@ -4,7 +4,7 @@ Landkarte für Gleitschirmflieger. Punkte anklicken, sie werden zu einer Linie v
 
 ## Benutzen
 
-Im Browser: https://sebastianpillinger.github.io/paramap/
+Im Browser: https://sebastianpillinger.github.io/ParaMAP/
 
 Oder das Repository herunterladen und `index.html` im Browser öffnen. Es braucht keine Installation, aber eine Internetverbindung.
 
