@@ -62,12 +62,15 @@ const skyways = kk7("skyways", 13, { opacity: 0.45, zIndex: 4 });
 map.createPane("air").style.zIndex = 350;
 const airLayer = L.layerGroup();
 if (store.get("luftraum") !== "aus") airLayer.addTo(map);
+const siteLayer = L.layerGroup();
+if (store.get("plaetze") !== "aus") siteLayer.addTo(map);
 const overlays = [
   { key: "gipfel", title: "Gipfelnamen", layer: peaks },
   ...(hosted ? [
     { key: "thermik", title: "Thermik", layer: thermals },
     { key: "flugwege", title: "Typische Flugwege", layer: skyways },
   ] : []),
+  { key: "plaetze", title: "Start- und Landeplätze", layer: siteLayer },
   { key: "luftraum", title: "Lufträume (aus deiner Datei)", layer: airLayer },
   { key: "orte", title: "Orte und Straßen (nur Österreich)", layer: labels },
 ];
@@ -577,6 +580,7 @@ $("forecast").onclick = async () => {
       wind_speed_unit: "ms", timezone: "auto", start_hour: hour, end_hour: hour,
     });
     const answer = await fetch(url);
+    if (answer.status === 429) return say("Open-Meteo hat für heute zu viele Anfragen von deinem Anschluss. Versuch es später wieder.");
     if (!answer.ok) throw new Error("Anfrage abgelehnt");
     const now = (await answer.json()).hourly;
     const levels = LEVELS.map((l) => ({
@@ -593,8 +597,9 @@ $("forecast").onclick = async () => {
       (Number.isFinite(gust) ? ` Böen am Boden bis ${num(gust * 3.6)} km/h.` : ""));
   } catch {
     say("Die Vorhersage ist nicht erreichbar. Möglich ist sie ab heute für rund zwei Wochen.");
+  } finally {
+    $("forecast").disabled = !points.length;
   }
-  $("forecast").disabled = !points.length;
 };
 
 // Grüne Bereiche für den dritten Wendepunkt: zum besten Dreieck, sonst zum letzten Abschnitt.
@@ -633,6 +638,64 @@ $("reverse").onclick = () => {
   points.reverse();
   render();
 };
+
+// ---- Start- und Landeplätze ----
+// Auf Knopfdruck statt laufend: der Abfragedienst von OpenStreetMap ist gratis und soll es bleiben.
+let sites = new Map();
+function showSites() {
+  siteLayer.clearLayers();
+  for (const s of sites.values()) {
+    const kind = s.takeoff && s.landing ? "Start- und Landeplatz" : s.takeoff ? "Startplatz" : "Landeplatz";
+    const box = document.createElement("div"), title = document.createElement("b"), add = document.createElement("button");
+    title.textContent = s.name || kind;
+    box.append(title);
+    for (const text of [s.name && kind, s.direction && `Windrichtung: ${s.direction}`, s.note].filter(Boolean)) {
+      const p = document.createElement("div");
+      p.textContent = text;
+      box.append(p);
+    }
+    add.type = "button";
+    add.textContent = "Zur Strecke hinzufügen";
+    add.onclick = () => {
+      map.closePopup();
+      insert(L.latLng(s.lat, s.lng), points.length, { name: s.name });
+    };
+    box.append(add);
+    L.marker([s.lat, s.lng], {
+      title: s.name || kind, zIndexOffset: -1000,
+      icon: L.divIcon({ className: `site ${s.takeoff ? "start" : "land"}`, html: s.takeoff ? "S" : "L", iconSize: [20, 20] }),
+    }).bindPopup(box).addTo(siteLayer);
+  }
+  $("sites-short").textContent = sites.size ? ` ${num(sites.size)} geladen` : "";
+}
+$("sites-load").onclick = async () => {
+  const say = (text) => ($("sites-text").textContent = text);
+  const b = map.getBounds();
+  if (b.getNorth() - b.getSouth() > 2.5 || b.getEast() - b.getWest() > 4) return say("Der Ausschnitt ist zu groß. Zoom weiter hinein.");
+  $("sites-load").disabled = true;
+  say("Plätze werden geladen …");
+  const stop = new AbortController(), timer = setTimeout(() => stop.abort(), 40000);
+  try {
+    const answer = await fetch("https://overpass-api.de/api/interpreter", {
+      method: "POST", signal: stop.signal,
+      body: new URLSearchParams({ data: Sites.query([b.getSouth(), b.getWest(), b.getNorth(), b.getEast()]) }),
+    });
+    if (!answer.ok) throw new Error("abgelehnt");
+    const found = Sites.parse(await answer.json());
+    for (const s of found) sites.set(s.id, s);
+    store.set("plaetze-daten", JSON.stringify([...sites.values()]));
+    showSites();
+    if (!map.hasLayer(siteLayer)) siteLayer.addTo(map);
+    say(found.length ? `${num(found.length)} Plätze in diesem Ausschnitt.` : "In diesem Ausschnitt ist in OpenStreetMap kein Platz eingetragen.");
+  } catch {
+    say("Der Dienst ist gerade überlastet oder nicht erreichbar. Versuch es in ein paar Minuten wieder.");
+  } finally {
+    clearTimeout(timer);
+    $("sites-load").disabled = false;
+  }
+};
+try { sites = new Map(JSON.parse(store.get("plaetze-daten") || "[]").map((s) => [s.id, s])); } catch { /* ohne weiter */ }
+showSites();
 
 // ---- Lufträume ----
 const AIR_COLORS = { warn: "#b3261e", hint: "#a65f00" };

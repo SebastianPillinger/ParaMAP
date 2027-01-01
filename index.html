@@ -60,6 +60,13 @@
     <label>Wendepunkte als Zylinder <input id="cylinders" type="checkbox"></label>
     <p class="small">Den Radius stellst du unten bei jedem Punkt ein. Die gestrichelte Linie ist der kürzeste Weg. Höhen werden weiter entlang der Linie durch die Mittelpunkte gerechnet.</p>
   </details>
+  <details>
+    <summary>Start- und Landeplätze<span id="sites-short"></span></summary>
+    <button id="sites-load" type="button">Für diesen Kartenausschnitt laden</button>
+    <p id="sites-text" class="small" role="status"></p>
+    <p class="small"><b class="site start">S</b> Startplatz, <b class="site land">L</b> Landeplatz. Antippen zeigt Windrichtung und Hinweise. Eingetragen von Freiwilligen in
+      <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>, also unvollständig: Ob du dort starten oder landen darfst, klär vor Ort.</p>
+  </details>
   <details id="air">
     <summary>Lufträume<span id="air-short"></span></summary>
     <p id="air-text" class="small" role="status"></p>
@@ -120,6 +127,7 @@
 <script src="task.js"></script>
 <script src="airspace.js"></script>
 <script src="files.js"></script>
+<script src="sites.js"></script>
 <script src="vendor/qrcode/qrcode.js"></script>
 <script src="elevation.js"></script>
 <script src="peaks/index.js"></script>
