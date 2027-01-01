@@ -57,3 +57,23 @@ test("flacher Startplatz verlangt keine Reserve am Boden", () => {
   const p = Geo.plan([{ track, target: 400 }], { ratio: 8, reserve: 50, launch: true });
   assert.equal(p.legs[0].depart, 1000);
 });
+test("Flugablauf: gleitet mit der Gleitzahl und steigt nur, wo Höhe fehlt", () => {
+  const track = (ground) => [0, 4000, 8000].map((d) => ({ d, ground }));
+  const legs = [{ track: track(500), target: 1000 }, { track: track(500), target: 1500 }];
+  const opts = { ratio: 8, reserve: 100 };
+  const plan = Geo.plan(legs, opts);
+  const f = Geo.flight(plan.legs, 2500, { ratio: 8, speed: 10, climb: 2 });
+  // 2500 m minus 1000 m Gleiten = 1500 m; der zweite Abschnitt braucht 1500 + 100 + 1000 = 2600 m
+  assert.deepEqual(f.parts.map((p) => p.kind), ["glide", "climb", "glide"]);
+  near(f.time, 800 + 550 + 800, 1e-6);
+  near(Geo.flightAt(f, 400).h, 2000, 1e-6);
+  near(Geo.flightAt(f, 800 + 275).h, 2050, 1e-6);
+  near(Geo.flightAt(f, 1e9).h, 1600, 1e-6);
+  near(Geo.flightAt(f, 1e9).d, 16000, 1e-6);
+});
+test("Flugablauf: genug Höhe heißt kein Steigen", () => {
+  const plan = Geo.plan([{ track: [{ d: 0, ground: 0 }, { d: 800, ground: 0 }], target: 0 }], { ratio: 8, reserve: 0 });
+  const f = Geo.flight(plan.legs, 1000, { ratio: 8, speed: 10, climb: 2 });
+  assert.equal(f.parts.length, 1);
+  near(Geo.flightAt(f, f.time).h, 900, 1e-6);
+});

@@ -27,6 +27,9 @@
     return parts.flat().filter(([la, ln]) => la >= south && la <= north && ln >= west && ln <= east);
   }
 
+  root.peaksInside = inside;
+  root.peaksOverview = () => load("overview").catch(() => []);
+
   // Name des nächsten Gipfels im Umkreis von `radius` Metern, sonst null.
   root.peakNear = async function (pos, radius) {
     const dLat = radius / 111000, dLng = dLat / Math.cos((pos.lat * Math.PI) / 180);

@@ -3,10 +3,11 @@ const ELEVATION_TILES = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium
 
 (function (root) {
   const Z = 14; // ca. 6,5 m pro Pixel in den Alpen
+  const VOID = -500; // tiefer liegt in den Alpen nichts: Datenlücke
   const cache = new Map();
 
-  function tile(x, y) {
-    const key = `${x}/${y}`;
+  function tile(z, x, y) {
+    const key = `${z}/${x}/${y}`;
     if (!cache.has(key)) {
       const p = new Promise((resolve, reject) => {
         const img = new Image();
@@ -19,7 +20,7 @@ const ELEVATION_TILES = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium
           resolve(ctx.getImageData(0, 0, 256, 256).data);
         };
         img.onerror = () => reject(new Error("Höhendaten nicht erreichbar"));
-        img.src = `${ELEVATION_TILES}/${Z}/${key}.png`;
+        img.src = `${ELEVATION_TILES}/${key}.png`;
       });
       p.catch(() => cache.delete(key)); // später erneut versuchen
       cache.set(key, p);
@@ -27,11 +28,15 @@ const ELEVATION_TILES = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium
     return cache.get(key);
   }
 
-  async function at(px, py) {
-    const n = 2 ** Z;
-    const data = await tile(((Math.floor(px / 256) % n) + n) % n, Math.floor(py / 256));
+  async function at(px, py, z = Z) {
+    const n = 2 ** z;
+    const data = await tile(z, ((Math.floor(px / 256) % n) + n) % n, Math.floor(py / 256));
     const i = 4 * ((((py % 256) + 256) % 256) * 256 + (((px % 256) + 256) % 256));
-    return Geo.decode(data[i], data[i + 1], data[i + 2]);
+    const h = Geo.decode(data[i], data[i + 1], data[i + 2]);
+    // In Lücken (es gibt sie an der Grenze Österreichs) gilt die nächstgröbere Kachel.
+    if (h > VOID) return h;
+    if (z <= 8) throw new Error("Keine Höhendaten");
+    return at(Math.floor(px / 2), Math.floor(py / 2), z - 1);
   }
 
   // Höhe in Metern, zwischen den vier nächsten Rasterpunkten gemittelt.

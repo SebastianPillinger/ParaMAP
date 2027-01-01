@@ -55,6 +55,7 @@ select { padding: 4px; font: inherit; }
 #buttons { display: flex; gap: 8px; margin-bottom: 12px; }
 button { font: inherit; padding: 7px 10px; border: 1px solid #8b97a3; border-radius: 4px; background: #f4f6f8; cursor: pointer; }
 button:disabled { opacity: .5; cursor: default; }
+#fly { width: 100%; margin-bottom: 14px; font-weight: 600; color: #fff; background: #1d7a46; border-color: #1d7a46; }
 #note { font-size: 13px; color: #55616d; }
 .plus { display: grid; place-items: center; border-radius: 50%; background: #fff; color: #c2185b; border: 2px solid #c2185b; font: 700 15px/1 system-ui, sans-serif; opacity: .9; }
 .plus[hidden] { display: none; }

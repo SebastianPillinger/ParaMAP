@@ -1,0 +1,953 @@
+// Geplante Strecke in 3D abfliegen: echtes Gelände im Maßstab 1:1, Gipfelnamen, Luftbild oder Relief.
+// Die Strecke kommt aus app.js, das Gelände aus denselben Höhenkacheln wie die Planung.
+(function (root) {
+  const R = 6371008.8; // wie in geo.js
+  const RAD = Math.PI / 180;
+  const MIN_Z = 8, MAX_Z = 16, DEM_Z = 14; // ab Zoom 15 wird nur noch das Luftbild feiner
+  const FAR = 130000; // Sichtweite in Metern
+  const SPEED = 38 / 3.6; // Fluggeschwindigkeit, m/s
+  const CLIMB = 2; // angenommenes Steigen, m/s
+  const ORTHO = "https://mapsneu.wien.gv.at/basemap/bmaporthofoto30cm/normal/google3857";
+  const ORTHO_BOX = [46.35877, 8.782379, 49.037872, 17.5]; // Süd, West, Nord, Ost
+  const small = matchMedia("(pointer: coarse)").matches;
+  const SEG = small ? 64 : 96; // Gitterfelder je Kachel
+  const MAX_TILES = small ? 110 : 220;
+  const DETAIL = small ? 1.2 : 1.5; // größer = feinere Kacheln in der Ferne
+
+  const num = (v, digits = 0) =>
+    v.toLocaleString("de-AT", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+  const mod = (a, n) => ((a % n) + n) % n;
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  const tileLat = (y, z) => Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / 2 ** z))) / RAD;
+  const tileLng = (x, z) => (x / 2 ** z) * 360 - 180;
+  const code = (z, x, y) => (z * 65536 + x) * 65536 + y;
+
+  let library = null;
+  function loadThree() {
+    library ??= new Promise((resolve, reject) => {
+      const s = document.createElement("script");
+      s.src = "vendor/three/three.js";
+      s.onload = resolve;
+      s.onerror = () => {
+        library = null;
+        reject(new Error("Die 3D-Ansicht konnte nicht geladen werden. Prüf die Internetverbindung."));
+      };
+      document.head.append(s);
+    });
+    return library;
+  }
+
+  function image(url) {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      img.crossOrigin = "anonymous";
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error("Kachel nicht erreichbar"));
+      img.src = url;
+    });
+  }
+  function canvas(size) {
+    const c = document.createElement("canvas");
+    c.width = c.height = size;
+    return c;
+  }
+
+  // ---- Höhen ----
+  const dem = new Map(); // code -> { z, x, y, h: Float32Array | null, promise, relief }
+
+  function demTile(z, x, y) {
+    const key = code(z, x, y);
+    let t = dem.get(key);
+    if (t) {
+      dem.delete(key); // ans Ende: zuletzt benutzt
+      dem.set(key, t);
+      return t.promise;
+    }
+    t = { z, x, y, h: null, relief: null };
+    t.promise = (async () => {
+      const img = await image(`${ELEVATION_TILES}/${z}/${x}/${y}.png`);
+      const ctx = canvas(256).getContext("2d", { willReadFrequently: true });
+      ctx.drawImage(img, 0, 0);
+      const d = ctx.getImageData(0, 0, 256, 256).data;
+      const h = new Float32Array(65536);
+      let gaps = false;
+      for (let i = 0; i < 65536; i++) {
+        h[i] = Geo.decode(d[i * 4], d[i * 4 + 1], d[i * 4 + 2]);
+        if (h[i] < -500) gaps = true;
+      }
+      if (gaps && z > MIN_Z) {
+        // Datenlücken (an der Grenze Österreichs) aus der nächstgröberen Kachel füllen
+        const up = await demTile(z - 1, x >> 1, y >> 1);
+        for (let i = 0; i < 65536; i++)
+          if (h[i] < -500) h[i] = sample(up.h, (x % 2) * 128 + (i % 256) / 2 - 0.25, (y % 2) * 128 + (i >> 8) / 2 - 0.25);
+      } else if (gaps) for (let i = 0; i < 65536; i++) h[i] = Math.max(0, h[i]);
+      t.h = h;
+      return t;
+    })();
+    t.promise.catch(() => dem.delete(key));
+    dem.set(key, t);
+    if (dem.size > 320) {
+      const [oldKey, old] = dem.entries().next().value;
+      if (old.h) dem.delete(oldKey);
+    }
+    return t.promise;
+  }
+
+  // Zwischen vier Rasterpunkten gemittelt; px, py zählen ab der Mitte des ersten Pixels.
+  function sample(h, px, py) {
+    const x = clamp(px, 0, 255), y = clamp(py, 0, 255);
+    const x0 = Math.min(254, Math.floor(x)), y0 = Math.min(254, Math.floor(y));
+    const fx = x - x0, fy = y - y0, i = y0 * 256 + x0;
+    return (h[i] * (1 - fx) + h[i + 1] * fx) * (1 - fy) + (h[i + 256] * (1 - fx) + h[i + 257] * fx) * fy;
+  }
+
+  // Geländehöhe aus der feinsten schon geladenen Kachel, oder null.
+  function heightAt(lat, lng) {
+    const p = Geo.pixel(lat, lng, DEM_Z);
+    for (let z = DEM_Z; z >= MIN_Z; z--) {
+      const s = 2 ** (DEM_Z - z), x = p.x / s, y = p.y / s;
+      const t = dem.get(code(z, Math.floor(x / 256), Math.floor(y / 256)));
+      if (t?.h) return { h: sample(t.h, (x % 256) - 0.5, (y % 256) - 0.5), z };
+    }
+    return null;
+  }
+
+  // Ist der Ort auf dem österreichischen Luftbild? Dort stammen die Höhen aus dem genauen 10-m-Modell.
+  const austriaMasks = new Map();
+  async function inAustria(lat, lng) {
+    if (lat < ORTHO_BOX[0] || lng < ORTHO_BOX[1] || lat > ORTHO_BOX[2] || lng > ORTHO_BOX[3]) return false;
+    const p = Geo.pixel(lat, lng, 9), x = Math.floor(p.x / 256), y = Math.floor(p.y / 256);
+    const key = `${x}/${y}`;
+    if (!austriaMasks.has(key)) {
+      austriaMasks.set(key, image(`${ORTHO}/9/${y}/${x}.jpeg`).then((img) => {
+        const ctx = canvas(256).getContext("2d", { willReadFrequently: true });
+        ctx.drawImage(img, 0, 0);
+        return ctx.getImageData(0, 0, 256, 256).data;
+      }, () => null));
+    }
+    const d = await austriaMasks.get(key);
+    if (!d) return false;
+    const i = 4 * (Math.floor(p.y % 256) * 256 + Math.floor(p.x % 256));
+    return Math.min(d[i], d[i + 1], d[i + 2]) < 250;
+  }
+
+  // ---- Ansicht ----
+  const PAGE = `
+    <canvas class="gl" tabindex="0" aria-label="3D-Ansicht. Ziehen zum Umschauen, Mausrad zum Zoomen."></canvas>
+    <canvas class="names"></canvas>
+    <div class="hud"><dl></dl><p class="note" role="status"></p></div>
+    <button class="close" type="button">Zurück zur Karte</button>
+    <div class="about" hidden>
+      <p><b>Was stimmt:</b> Gelände, Gipfel, Flughöhe und Erdkrümmung sind im Maßstab 1:1, nichts ist überhöht. In Österreich weichen Gipfel im Gelände meist nur rund 2 m von der Karte ab, in 9 von 10 Fällen unter 9 m.</p>
+      <p><b>Gröber im Ausland und direkt an der Grenze:</b> Dort sind Gipfel im Gelände typisch 35 m zu niedrig, manche über 85 m. Plan dort mehr Reserve ein. Die Zahl am Gipfelnamen ist die Höhe aus OpenStreetMap.</p>
+      <p><b>Was fehlt:</b> Wind, Thermik, Wolken, Lufträume, Seilbahnen, Leitungen, Bäume und Häuser. Die Strecke rechnet mit 38 km/h und deiner Gleitzahl. Reicht die Höhe nicht, steigst du am Punkt mit angenommenen 2 m/s. Ob es dort wirklich trägt, weiß die Ansicht nicht.</p>
+      <p><b>Bedienung:</b> Ziehen zum Umschauen, Mausrad oder zwei Finger zum Zoomen, Doppelklick schaut wieder nach vorn. Leertaste hält an. Beim Selbstfliegen lenkst du mit den Pfeiltasten, ↑ steigt, ↓ sinkt schneller.</p>
+      <p>Nur zum Anschauen und Planen, nicht zum Navigieren.</p>
+    </div>
+    <div class="steer" hidden>
+      <button type="button" data-key="up" aria-label="Steigen">▲</button>
+      <button type="button" data-key="left" aria-label="Links">◀</button>
+      <button type="button" data-key="down" aria-label="Schneller sinken">▼</button>
+      <button type="button" data-key="right" aria-label="Rechts">▶</button>
+    </div>
+    <div class="bar">
+      <button class="play" type="button"></button>
+      <input class="time" type="range" min="0" max="1000" step="1" value="0" aria-label="Stelle im Flug">
+      <select class="rate" aria-label="Zeitraffer">
+        ${[1, 5, 10, 20, 50, 100].map((v) => `<option value="${v}">${v}×</option>`).join("")}
+      </select>
+      <button class="mode" type="button"></button>
+      <button class="view" type="button"></button>
+      <button class="style" type="button"></button>
+      <button class="info" type="button" aria-expanded="false">Wie genau?</button>
+    </div>
+    <p class="loading">Gelände wird geladen …</p>
+    <div class="credit">Gelände: <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md" target="_blank" rel="noopener">Terrain Tiles</a> ·
+      Luftbild: <a href="https://basemap.at" target="_blank" rel="noopener">basemap.at</a> ·
+      Gipfel: © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>, <a href="https://overturemaps.org" target="_blank" rel="noopener">Overture Maps</a></div>`;
+
+  // stops: [{lat, lng, name, ground}], legs und plan wie in app.js (plan ist null bei nur einem Punkt).
+  async function open({ stops, legs, plan, start, ratio, reserve, store }) {
+    await loadThree();
+    const T = root.THREE;
+    const box = document.createElement("div");
+    box.id = "flight";
+    box.setAttribute("role", "dialog");
+    box.setAttribute("aria-label", "Flug in 3D");
+    box.innerHTML = PAGE;
+    const $ = (sel) => box.querySelector(sel);
+    const gl = $(".gl"), names = $(".names");
+    let renderer;
+    try {
+      renderer = new T.WebGLRenderer({ canvas: gl, antialias: true });
+    } catch {
+      throw new Error("Dein Browser kann keine 3D-Ansicht anzeigen (WebGL fehlt oder ist abgeschaltet).");
+    }
+    document.body.append(box);
+    const behind = [...document.body.children].filter((el) => el !== box && !el.inert);
+    behind.forEach((el) => (el.inert = true));
+
+    // Örtliches Koordinatensystem am Start: x Ost, y oben, z Süd, auf der Erdkugel gerechnet.
+    // So stimmt auch, was hinter der Erdkrümmung verschwindet.
+    const la0 = stops[0].lat * RAD, ln0 = stops[0].lng * RAD;
+    const s0 = Math.sin(la0), c0 = Math.cos(la0);
+    function turn(x, y, z, out) { // vom Erdmittelpunkt-System in die örtlichen Richtungen
+      return out.set(y, c0 * x + s0 * z, s0 * x - c0 * z);
+    }
+    function place(lat, lng, h, out = new T.Vector3()) {
+      const la = lat * RAD, ln = lng * RAD - ln0, r = R + h;
+      turn(r * Math.cos(la) * Math.cos(ln), r * Math.cos(la) * Math.sin(ln), r * Math.sin(la), out);
+      out.y -= R;
+      return out;
+    }
+    function axes(lat, lng) {
+      const la = lat * RAD, ln = lng * RAD - ln0;
+      return {
+        up: turn(Math.cos(la) * Math.cos(ln), Math.cos(la) * Math.sin(ln), Math.sin(la), new T.Vector3()),
+        east: turn(-Math.sin(ln), Math.cos(ln), 0, new T.Vector3()),
+        north: turn(-Math.sin(la) * Math.cos(ln), -Math.sin(la) * Math.sin(ln), Math.cos(la), new T.Vector3()),
+      };
+    }
+
+    const scene = new T.Scene();
+    const haze = new T.Color(0xbfd3e3);
+    scene.fog = new T.FogExp2(haze, 1.15e-5);
+    const camera = new T.PerspectiveCamera(60, 1, 5, 400000);
+    const sky = new T.Mesh(new T.SphereGeometry(200000, 24, 16), new T.ShaderMaterial({
+      side: T.BackSide, depthWrite: false, depthTest: false, fog: false,
+      uniforms: { low: { value: haze }, high: { value: new T.Color(0x3f7fbf) }, up: { value: new T.Vector3(0, 1, 0) } },
+      vertexShader: "varying vec3 dir; void main() { dir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
+      fragmentShader: `uniform vec3 low; uniform vec3 high; uniform vec3 up; varying vec3 dir;
+        void main() {
+          gl_FragColor = vec4(mix(low, high, pow(clamp(dot(normalize(dir), up) * 1.3, 0.0, 1.0), 0.6)), 1.0);
+          #include <colorspace_fragment>
+        }`,
+    }));
+    sky.renderOrder = -10;
+    sky.frustumCulled = false;
+    scene.add(sky);
+
+    // ---- Geländekacheln ----
+    const ground = new T.Group();
+    scene.add(ground);
+    const tiles = new Map(); // code -> { mesh | null, used, failed }
+    let style = store.get("flug-bild") === "relief" ? "relief" : "foto";
+    let generation = 0, running = 0, frame = 0;
+    const indices = (() => {
+      const n = SEG + 1, list = [];
+      const quad = (a, b, c, d) => list.push(a, c, b, b, c, d);
+      for (let j = 0; j < SEG; j++)
+        for (let i = 0; i < SEG; i++) quad(j * n + i, j * n + i + 1, (j + 1) * n + i, (j + 1) * n + i + 1);
+      // Schürze am Rand gegen Spalten zwischen verschieden feinen Kacheln
+      const edges = [(k) => k, (k) => SEG * n + k, (k) => k * n, (k) => k * n + SEG];
+      edges.forEach((at, e) => {
+        for (let k = 0; k < SEG; k++) quad(at(k), at(k + 1), n * n + e * n + k, n * n + e * n + k + 1);
+      });
+      return { edges, attr: new T.BufferAttribute(new Uint32Array(list), 1) };
+    })();
+
+    function tileBounds(z, x, y) {
+      const lat = tileLat(y + 0.5, z), lng = tileLng(x + 0.5, z);
+      const width = (2 * Math.PI * R * Math.cos(lat * RAD)) / 2 ** z;
+      const mid = z > MIN_Z ? heightAt(lat, lng) : null; // kleine Kacheln eng einfassen, sonst werden zu viele gezeichnet
+      const room = mid ? Math.min(2500, width * 0.9 + 150) : 2500;
+      return { lat, lng, width, sphere: new T.Sphere(place(lat, lng, mid?.h ?? 1800), width * 0.75 + room) };
+    }
+
+    async function texture(z, x, y, t, s) {
+      const c = canvas(512), ctx = c.getContext("2d", { willReadFrequently: true });
+      const relief = () => {
+        if (!t.relief) {
+          t.relief = canvas(256);
+          reliefShade(t.relief.getContext("2d"), t.h, t.z, tileLat(t.y + 0.5, t.z));
+        }
+        const w = 256 / s;
+        ctx.drawImage(t.relief, (x % s) * w, (y % s) * w, w, w, 0, 0, 512, 512);
+      };
+      const n = tileLat(y, z), so = tileLat(y + 1, z), w = tileLng(x, z), e = tileLng(x + 1, z);
+      const covered = so < ORTHO_BOX[2] && n > ORTHO_BOX[0] && w < ORTHO_BOX[3] && e > ORTHO_BOX[1];
+      if (style !== "foto" || !covered) {
+        relief();
+        return c;
+      }
+      const parts = await Promise.all([0, 1, 2, 3].map((k) =>
+        image(`${ORTHO}/${z + 1}/${y * 2 + (k >> 1)}/${x * 2 + (k & 1)}.jpeg`).catch(() => null)));
+      parts.forEach((img, k) => img && ctx.drawImage(img, (k & 1) * 256, (k >> 1) * 256, 256, 256));
+      // Außerhalb Österreichs ist das Luftbild weiß oder fehlt: dort das Relief zeigen.
+      const px = ctx.getImageData(0, 0, 512, 512), d = px.data;
+      let holes = false;
+      for (let i = 0; i < d.length; i += 4)
+        if (d[i + 3] === 0 || (d[i] > 250 && d[i + 1] > 250 && d[i + 2] > 250)) { d[i + 3] = 0; holes = true; }
+      if (holes) {
+        const photo = canvas(512);
+        photo.getContext("2d").putImageData(px, 0, 0);
+        ctx.clearRect(0, 0, 512, 512);
+        relief();
+        ctx.drawImage(photo, 0, 0);
+      }
+      return c;
+    }
+
+    function geometry(z, x, y, t, s, b) {
+      const n = SEG + 1, pos = new Float32Array((n * n + 4 * n) * 3), uv = new Float32Array((n * n + 4 * n) * 2);
+      const v = new T.Vector3(), mid = b.sphere.center;
+      const drop = Math.max(40, (b.width / SEG) * 1.5);
+      const set = (i, lat, lng, h, u, w) => {
+        place(lat, lng, h, v);
+        pos[i * 3] = v.x - mid.x; pos[i * 3 + 1] = v.y - mid.y; pos[i * 3 + 2] = v.z - mid.z;
+        uv[i * 2] = u; uv[i * 2 + 1] = 1 - w;
+      };
+      const at = (i, j) => sample(t.h, ((x % s + i / SEG) * 256) / s - 0.5, ((y % s + j / SEG) * 256) / s - 0.5);
+      const spot = (i, j, k, down) =>
+        set(k, tileLat(y + j / SEG, z), tileLng(x + i / SEG, z), at(i, j) - down, i / SEG, j / SEG);
+      for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) spot(i, j, j * n + i, 0);
+      indices.edges.forEach((edge, e) => {
+        for (let k = 0; k < n; k++) spot(edge(k) % n, Math.floor(edge(k) / n), n * n + e * n + k, drop);
+      });
+      const g = new T.BufferGeometry();
+      g.setAttribute("position", new T.BufferAttribute(pos, 3));
+      g.setAttribute("uv", new T.BufferAttribute(uv, 2));
+      g.setIndex(indices.attr);
+      return g;
+    }
+
+    async function build(z, x, y, entry, gen) {
+      const s = 2 ** Math.max(0, z - DEM_Z);
+      const t = await demTile(Math.min(z, DEM_Z), Math.floor(x / s), Math.floor(y / s));
+      const c = await texture(z, x, y, t, s);
+      if (closed || gen !== generation) return;
+      const b = tileBounds(z, x, y);
+      const map = new T.CanvasTexture(c);
+      map.colorSpace = T.SRGBColorSpace;
+      map.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+      const mesh = new T.Mesh(geometry(z, x, y, t, s, b), new T.MeshBasicMaterial({ map, side: T.DoubleSide }));
+      mesh.position.copy(b.sphere.center);
+      mesh.frustumCulled = false;
+      mesh.visible = false;
+      ground.add(mesh);
+      entry.mesh = mesh;
+    }
+
+    function dispose(entry) {
+      if (!entry.mesh) return;
+      ground.remove(entry.mesh);
+      entry.mesh.geometry.dispose();
+      entry.mesh.material.map.dispose();
+      entry.mesh.material.dispose();
+    }
+
+    const frustum = new T.Frustum(), matrix = new T.Matrix4();
+    let pending = 0;
+    function updateTiles(eye) {
+      frame++;
+      frustum.setFromProjectionMatrix(matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+      const wanted = [], show = [];
+      const above = Math.max(0, eye.h - (heightAt(eye.lat, eye.lng)?.h ?? eye.h));
+      const here = Geo.pixel(eye.lat, eye.lng, 0);
+      const bounds = (z, x, y) => {
+        const key = code(z, x, y);
+        let e = tiles.get(key);
+        if (!e) tiles.set(key, (e = { key, mesh: null, state: "new", used: 0, b: tileBounds(z, x, y) }));
+        return e;
+      };
+      const far = (z, x, y, width) => {
+        const k = 2 ** z / 256;
+        const dx = Math.max(0, Math.abs(here.x * k - x - 0.5) - 0.5), dy = Math.max(0, Math.abs(here.y * k - y - 0.5) - 0.5);
+        return Math.hypot(dx * width, dy * width, above);
+      };
+      const want = (e, z, x, y, d) => {
+        e.used = frame;
+        if (e.state === "new") wanted.push({ e, z, x, y, rank: z * 3 + d / e.b.width });
+      };
+      const visit = (z, x, y) => {
+        const e = bounds(z, x, y), d = far(z, x, y, e.b.width);
+        if (d > FAR || !frustum.intersectsSphere(e.b.sphere)) return;
+        want(e, z, x, y, d);
+        if (!e.mesh) return;
+        if (z < MAX_Z && d < DETAIL * e.b.width) {
+          const kids = [0, 1, 2, 3].map((k) => [z + 1, x * 2 + (k & 1), y * 2 + (k >> 1)]);
+          let ready = true;
+          for (const k of kids) {
+            const c = bounds(...k);
+            if (!frustum.intersectsSphere(c.b.sphere)) continue;
+            want(c, ...k, far(...k, c.b.width));
+            if (!c.mesh) ready = false;
+          }
+          if (ready) return kids.forEach((k) => visit(...k));
+        }
+        show.push(e);
+      };
+      const n = 2 ** MIN_Z / 256, cx = Math.floor(here.x * n), cy = Math.floor(here.y * n);
+      for (let y = cy - 2; y <= cy + 2; y++) for (let x = cx - 2; x <= cx + 2; x++) visit(MIN_Z, x, y);
+
+      for (const m of ground.children) m.visible = false;
+      for (const e of show) e.mesh.visible = true;
+      wanted.sort((a, b) => a.rank - b.rank);
+      pending = wanted.length + running;
+      for (const { e, z, x, y } of wanted) {
+        if (running >= 8) break;
+        running++;
+        e.state = "loading";
+        const gen = generation;
+        build(z, x, y, e, gen).then(() => (e.state = "done"), () => {
+          e.state = "failed";
+          setTimeout(() => (e.state = "new"), 5000); // später noch einmal versuchen
+        }).finally(() => running--);
+      }
+      if (ground.children.length > MAX_TILES) {
+        const old = [...tiles.values()].filter((e) => e.mesh && e.used < frame).sort((a, b) => a.used - b.used);
+        for (const e of old.slice(0, ground.children.length - MAX_TILES)) {
+          dispose(e);
+          tiles.delete(e.key);
+        }
+      }
+      return show.length;
+    }
+
+    // ---- Strecke ----
+    const flight = plan && Geo.flight(plan.legs, start, { ratio, speed: SPEED, climb: CLIMB });
+    const total = plan ? plan.legs[plan.legs.length - 1].base + plan.legs[plan.legs.length - 1].dist : 0;
+    function onRoute(leg, d) {
+      const l = plan.legs[leg], f = l.dist > 0 ? (d - l.base) / l.dist : 0, a = stops[leg], b = stops[leg + 1];
+      return { lat: a.lat + (b.lat - a.lat) * f, lng: a.lng + (b.lng - a.lng) * f };
+    }
+    function bearing(a, b) {
+      const y = (b.lng - a.lng) * Math.cos(((a.lat + b.lat) / 2) * RAD);
+      return Math.atan2(y, b.lat - a.lat);
+    }
+    const pins = []; // Wegpunkte mit Namen
+    const extras = []; // was beim Schließen freizugeben ist
+    function addLine(points, color, Kind = T.Line) {
+      const g = new T.BufferGeometry().setFromPoints(points);
+      const m = new T.LineBasicMaterial({ color });
+      const l = new Kind(g, m);
+      l.frustumCulled = false;
+      scene.add(l);
+      extras.push(g, m);
+    }
+    if (flight) {
+      const path = [], wall = [], band = [];
+      for (const p of flight.parts) {
+        if (p.kind === "climb") {
+          const q = onRoute(p.leg, p.d0);
+          path.push(place(q.lat, q.lng, p.h0), place(q.lat, q.lng, p.h1));
+          continue;
+        }
+        const track = legs[p.leg].track, len = p.d1 - p.d0 || 1;
+        const every = Math.max(1, Math.floor(80 / (track[1]?.d || 80)));
+        const dir = bearing(stops[p.leg], stops[p.leg + 1]);
+        let last = null;
+        track.forEach((q, k) => {
+          if (k % every && k !== track.length - 1) return;
+          const pos = onRoute(p.leg, p.d0 + q.d), h = p.h0 + ((p.h1 - p.h0) * q.d) / len;
+          const ax = axes(pos.lat, pos.lng);
+          const side = ax.east.multiplyScalar(Math.cos(dir) * 0.8).addScaledVector(ax.north, -Math.sin(dir) * 0.8);
+          const top = place(pos.lat, pos.lng, h);
+          const mid = place(pos.lat, pos.lng, h - 12);
+          const now = { top, low: place(pos.lat, pos.lng, Math.min(h, q.ground)), l: mid.clone().sub(side), r: mid.clone().add(side) };
+          path.push(top);
+          if (last) {
+            wall.push(last.top, last.low, now.top, now.top, last.low, now.low);
+            band.push(last.l, last.r, now.l, now.l, last.r, now.r);
+          }
+          last = now;
+        });
+      }
+      addLine(path, 0x17e07a);
+      for (const [list, opacity] of [[wall, 0.16], [band, 0.6]]) {
+        const g = new T.BufferGeometry().setFromPoints(list);
+        const m = new T.MeshBasicMaterial({ color: 0x17e07a, transparent: true, opacity, side: T.DoubleSide, depthWrite: false });
+        const mesh = new T.Mesh(g, m);
+        mesh.frustumCulled = false;
+        scene.add(mesh);
+        extras.push(g, m);
+      }
+      const posts = [];
+      stops.forEach((s, i) => {
+        const arrive = i === 0 ? start : flight.parts.filter((p) => p.leg === i - 1).pop().h1;
+        const top = Math.max(arrive, s.ground + 60);
+        posts.push(place(s.lat, s.lng, s.ground), place(s.lat, s.lng, top));
+        pins.push({ text: `${i + 1} ${s.name}`, stop: s, at: place(s.lat, s.lng, top) });
+      });
+      addLine(posts, 0xff4f9a, T.LineSegments);
+    }
+
+    // ---- Schirm für die Ansicht von hinten ----
+    const glider = new T.Group();
+    {
+      const mat = (color) => {
+        const m = new T.MeshBasicMaterial({ color, side: T.DoubleSide, fog: false });
+        extras.push(m);
+        return m;
+      };
+      const colors = [mat(0xe8453c), mat(0xf7f3ea)], strings = [], cells = 16;
+      const rim = (k) => { // Bogen der Kappe: Spannweite 11 m, 7,5 m über dem Piloten
+        const a = ((k / cells) * 2 - 1) * 0.95, chord = 2.6 * Math.sqrt(1 - ((k / cells) * 2 - 1) ** 2 * 0.75);
+        return { x: Math.sin(a) * 6.4, y: 2 + Math.cos(a) * 5.5, chord };
+      };
+      for (let k = 0; k < cells; k++) {
+        const a = rim(k), b = rim(k + 1);
+        const V = (r, f, dy = 0) => new T.Vector3(r.x, r.y + dy, -f * r.chord);
+        const pts = [];
+        // Vorderkante, dicke Stelle, Hinterkante: oben und unten
+        for (const [f0, d0, f1, d1] of [[0.45, 0, 0.2, 0.35], [0.2, 0.35, -0.55, 0], [0.45, 0, -0.55, 0]])
+          pts.push(V(a, f0, d0), V(b, f0, d0), V(a, f1, d1), V(a, f1, d1), V(b, f0, d0), V(b, f1, d1));
+        const g = new T.BufferGeometry().setFromPoints(pts);
+        extras.push(g);
+        glider.add(new T.Mesh(g, colors[k > 2 && k < 13 ? 0 : 1]));
+        if (k % 2 === 0) strings.push(V(a, 0.2), new T.Vector3(Math.sign(a.x) * 0.25, 0.4, 0));
+      }
+      const sg = new T.BufferGeometry().setFromPoints(strings);
+      extras.push(sg);
+      glider.add(new T.LineSegments(sg, mat(0x333333)));
+      const body = new T.SphereGeometry(0.45, 12, 8);
+      extras.push(body);
+      const pod = new T.Mesh(body, mat(0x24313d));
+      pod.scale.set(0.8, 0.8, 2.2);
+      const head = new T.Mesh(body, mat(0xffffff));
+      head.scale.setScalar(0.4);
+      head.position.set(0, 0.5, 0.35);
+      glider.add(pod, head);
+      scene.add(glider);
+    }
+
+    // ---- Gipfel ----
+    const summits = new Map(); // Schlüssel -> { lat, lng, name, ele, at, seen, checked, shown }
+    let summitsFrom = null, summitRun = 0;
+    async function loadSummits(eye) {
+      if (summitsFrom && Geo.distance(summitsFrom, eye) < 8000) return;
+      summitsFrom = { lat: eye.lat, lng: eye.lng };
+      const run = ++summitRun, span = 0.3, wide = span / Math.cos(eye.lat * RAD);
+      const [near, all] = await Promise.all([
+        peaksInside(eye.lat - span, eye.lng - wide, eye.lat + span, eye.lng + wide), peaksOverview()]);
+      if (run !== summitRun || closed) return;
+      const keep = new Set();
+      for (const [lat, lng, full, ele] of [...near, ...all]) {
+        if (Geo.distance(eye, { lat, lng }) > FAR - 10000) continue;
+        const key = `${lat}/${lng}`;
+        keep.add(key);
+        if (!summits.has(key)) summits.set(key, {
+          lat, lng, ele, name: full.length > 26 ? full.split(" - ")[0] : full,
+          at: new T.Vector3(), d: 0, score: 0, seen: false, checked: -1, level: -1,
+        });
+      }
+      for (const key of summits.keys()) if (!keep.has(key)) summits.delete(key);
+    }
+
+    // Freie Sicht? Geht den Sehstrahl ab und vergleicht ihn mit Gelände und Erdkrümmung.
+    function visible(eye, s, top) {
+      for (let d = 150; d < s.d * 0.99 - 150; d += Math.max(60, d * 0.015)) {
+        const f = d / s.d;
+        const ray = eye.h + (top - eye.h) * f - (d * (s.d - d)) / (2 * R);
+        const g = heightAt(eye.lat + (s.lat - eye.lat) * f, eye.lng + (s.lng - eye.lng) * f);
+        if (g && g.h > ray) return false;
+      }
+      return true;
+    }
+
+    const screen = new T.Vector3();
+    function project(at, w, h) {
+      screen.copy(at).applyMatrix4(camera.matrixWorldInverse);
+      if (screen.z > -5) return null;
+      screen.applyMatrix4(camera.projectionMatrix);
+      return { x: ((screen.x + 1) / 2) * w, y: ((1 - screen.y) / 2) * h };
+    }
+
+    let order = [], cursor = 0;
+    const SIZE = small ? 12 : 13, LINE = SIZE + 2;
+    function chooseNames(eye, w, h, ctx) {
+      order = [];
+      for (const s of summits.values()) {
+        s.d = Geo.distance(eye, s);
+        // Hohe und nahe Gipfel zuerst; schon gezeigte behalten ihren Platz eher.
+        s.score = (s.ele ?? 1000) - s.d * 0.025 + (s.level >= 0 ? 120 : 0);
+        if (s.d > 40 && project(s.at.lengthSq() ? s.at : place(s.lat, s.lng, s.ele ?? 1500, s.at), w, h)) order.push(s);
+      }
+      order.sort((a, b) => b.score - a.score);
+      const until = performance.now() + 5;
+      const list = order.slice(0, 500);
+      for (let k = 0; k < list.length && performance.now() < until; k++) {
+        const s = list[cursor++ % list.length];
+        const g = heightAt(s.lat, s.lng);
+        if (!g) { s.seen = false; continue; }
+        place(s.lat, s.lng, g.h, s.at);
+        const ele = s.ele !== null && Math.abs(s.ele - g.h) < 200 ? Math.max(s.ele, g.h) : g.h;
+        s.seen = visible(eye, s, ele + 10);
+      }
+      // Platz suchen: bis zu vier Höhenstufen über dem Gipfel, ohne Überschneidung
+      const boxes = pins.map((p) => p.box).filter(Boolean);
+      for (const sel of [".hud", ".bar", ".close"]) { // nichts hinter den Anzeigen
+        const q = $(sel);
+        boxes.push([q.offsetLeft, q.offsetTop, q.offsetLeft + q.offsetWidth, q.offsetTop + q.offsetHeight]);
+      }
+      let count = 0;
+      for (const s of summits.values()) s.next = -1;
+      ctx.font = `600 ${SIZE}px system-ui, sans-serif`;
+      for (const s of list) {
+        if (count >= (small ? 16 : 40)) break;
+        if (!s.seen) continue;
+        const at = project(s.at, w, h);
+        if (!at || at.x < 0 || at.x > w || at.y < 0 || at.y > h) continue;
+        s.width ??= Math.max(ctx.measureText(s.name).width, ctx.measureText("3000 m · 100 km").width * 0.95);
+        const levels = [0, 1, 2, 3];
+        if (s.level > 0) levels.unshift(s.level);
+        for (const level of levels) {
+          const y = at.y - 16 - level * (2 * LINE + 6);
+          const b = [at.x - s.width / 2 - 5, y - 2 * LINE, at.x + s.width / 2 + 5, y + 4];
+          if (b[1] < 0 || boxes.some((o) => b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1])) continue;
+          boxes.push(b);
+          s.next = level;
+          count++;
+          break;
+        }
+      }
+      for (const s of summits.values()) s.level = s.next;
+    }
+
+    function drawNames(eye, w, h, ctx) {
+      ctx.clearRect(0, 0, w, h);
+      ctx.textAlign = "center";
+      ctx.lineJoin = "round";
+      const text = (t, x, y, fill, weight) => {
+        ctx.font = `${weight} ${SIZE}px system-ui, sans-serif`;
+        ctx.strokeStyle = "#0e1a24e0";
+        ctx.lineWidth = 3.5;
+        ctx.strokeText(t, x, y);
+        ctx.fillStyle = fill;
+        ctx.fillText(t, x, y);
+      };
+      for (const s of summits.values()) {
+        if (s.level < 0) continue;
+        const at = project(s.at, w, h);
+        if (!at) continue;
+        const y = at.y - 16 - s.level * (2 * LINE + 6);
+        ctx.strokeStyle = "#ffffffc0";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(at.x, y + 3);
+        ctx.lineTo(at.x, at.y);
+        ctx.stroke();
+        text(s.name, at.x, y - LINE, "#fff", 600);
+        text(`${s.ele === null ? "" : `${Math.round(s.ele)} m · `}${num(s.d / 1000, s.d < 10000 ? 1 : 0)} km`, at.x, y, "#dbe6ee", 400);
+      }
+      for (const p of pins) {
+        p.box = null;
+        const d = Geo.distance(eye, p.stop), at = d > 60 && project(p.at, w, h);
+        if (!at || at.x < -100 || at.x > w + 100) continue;
+        ctx.font = `700 ${SIZE}px system-ui, sans-serif`;
+        const label = `${p.text} · ${num(d / 1000, 1)} km`, half = ctx.measureText(label).width / 2 + 7;
+        // Liegen zwei Schilder aufeinander, rückt das spätere nach oben.
+        const hit = (o) => o.box && Math.abs(o.box[0] + o.box[2] - 2 * at.x) < o.box[2] - o.box[0] + 2 * half && Math.abs(o.box[3] - at.y) < LINE + 11;
+        for (let k = 0; k < pins.length; k++) {
+          const other = pins.find((o) => o !== p && pins.indexOf(o) < pins.indexOf(p) && hit(o));
+          if (!other) break;
+          at.y = other.box[1] - 3;
+        }
+        ctx.fillStyle = "#c2185b";
+        ctx.beginPath();
+        ctx.roundRect(at.x - half, at.y - LINE - 9, half * 2, LINE + 8, 5);
+        ctx.fill();
+        ctx.fillStyle = "#fff";
+        ctx.fillText(label, at.x, at.y - 9);
+        p.box = [at.x - half, at.y - LINE - 9, at.x + half, at.y];
+      }
+    }
+
+    // ---- Zustand und Bedienung ----
+    let closed = false;
+    const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const state = {
+      t: 0, playing: false, free: !flight, chase: false, rate: 10,
+      lat: stops[0].lat, lng: stops[0].lng, h: start,
+      heading: flight ? bearing(stops[0], stops[Math.min(1, stops.length - 1)]) : 0, yaw: 0, pitch: 0, bank: 0, flown: 0, landed: false,
+    };
+    const savedRate = Number(store.get("flug-tempo"));
+    if ([1, 5, 10, 20, 50, 100].includes(savedRate)) state.rate = savedRate;
+    $(".rate").value = state.rate;
+    const keys = { left: false, right: false, up: false, down: false };
+
+    function label() {
+      $(".play").textContent = state.playing ? "Pause" : flight && !state.free && state.t >= flight.time ? "Nochmal" : "Weiter";
+      $(".time").hidden = state.free;
+      $(".mode").hidden = !flight;
+      $(".mode").textContent = state.free ? "Zurück zur Strecke" : "Selbst fliegen";
+      $(".view").textContent = state.chase ? "Pilotensicht" : "Von hinten";
+      $(".style").textContent = style === "foto" ? "Farbrelief" : "Luftbild";
+      $(".steer").hidden = !state.free;
+    }
+    function play(on) {
+      if (on && !state.free && state.t >= flight.time) state.t = 0;
+      if (on && state.landed) { state.h += 100; state.landed = false; } // nach der Landung wieder hoch
+      state.playing = on;
+      label();
+    }
+    $(".play").onclick = () => play(!state.playing);
+    $(".time").oninput = (e) => {
+      state.t = (e.target.value / 1000) * flight.time;
+      label();
+    };
+    $(".rate").onchange = (e) => {
+      state.rate = Number(e.target.value);
+      store.set("flug-tempo", state.rate);
+    };
+    $(".mode").onclick = () => {
+      state.free = !state.free;
+      state.bank = 0;
+      state.landed = false;
+      if (state.free) play(true);
+      label();
+    };
+    $(".view").onclick = () => { state.chase = !state.chase; label(); };
+    $(".style").onclick = () => {
+      style = style === "foto" ? "relief" : "foto";
+      store.set("flug-bild", style);
+      generation++;
+      tiles.forEach(dispose);
+      tiles.clear();
+      label();
+    };
+    $(".info").onclick = () => {
+      $(".about").hidden = !$(".about").hidden;
+      $(".info").setAttribute("aria-expanded", String(!$(".about").hidden));
+    };
+    $(".close").onclick = close;
+    for (const b of box.querySelectorAll("[data-key]")) {
+      b.onpointerdown = (e) => { b.setPointerCapture(e.pointerId); keys[b.dataset.key] = true; };
+      b.onpointerup = b.onpointercancel = b.onlostpointercapture = () => (keys[b.dataset.key] = false);
+    }
+
+    const arrows = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down" };
+    function onKey(e) {
+      const down = e.type === "keydown";
+      if (down && e.key === "Escape") return close();
+      const inField = e.target.matches?.("input, select");
+      if (arrows[e.key] && state.free && !inField) {
+        keys[arrows[e.key]] = down;
+        e.preventDefault();
+      } else if (down && e.key === " " && !e.target.matches?.("button, select")) {
+        if (!e.repeat) play(!state.playing);
+        e.preventDefault();
+      }
+    }
+    const release = () => Object.keys(keys).forEach((k) => (keys[k] = false));
+    addEventListener("keydown", onKey);
+    addEventListener("keyup", onKey);
+    addEventListener("blur", release);
+
+    const touches = new Map();
+    const zoom = (f) => {
+      camera.fov = clamp(camera.fov * f, 12, 80);
+      camera.updateProjectionMatrix();
+    };
+    const spread = () => {
+      const [a, b] = [...touches.values()];
+      return Math.hypot(a.x - b.x, a.y - b.y);
+    };
+    gl.onpointerdown = (e) => {
+      gl.setPointerCapture(e.pointerId);
+      touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    };
+    gl.onpointermove = (e) => {
+      const p = touches.get(e.pointerId);
+      if (!p) return;
+      const before = touches.size === 2 ? spread() : 0;
+      const dx = e.clientX - p.x, dy = e.clientY - p.y;
+      p.x = e.clientX;
+      p.y = e.clientY;
+      if (touches.size === 2) return zoom(before / Math.max(1, spread()));
+      const scale = (camera.fov * RAD) / gl.clientHeight;
+      state.yaw = Math.atan2(Math.sin(state.yaw - dx * scale), Math.cos(state.yaw - dx * scale));
+      state.pitch = clamp(state.pitch + dy * scale, -1.3, 1.3);
+    };
+    gl.onpointerup = gl.onpointercancel = (e) => touches.delete(e.pointerId);
+    gl.ondblclick = () => {
+      state.yaw = state.pitch = 0;
+      camera.fov = 60;
+      camera.updateProjectionMatrix();
+    };
+    gl.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      zoom(Math.exp(clamp(e.deltaY, -100, 100) * 0.0015));
+    }, { passive: false });
+    gl.addEventListener("webglcontextlost", () => {
+      if (closed) return;
+      close();
+      const err = document.getElementById("error");
+      err.textContent = "Die 3D-Ansicht wurde vom Browser beendet, meist weil der Speicher der Grafikkarte voll ist. Öffne sie noch einmal.";
+      err.hidden = false;
+    });
+
+    function resize() {
+      const w = box.clientWidth, h = box.clientHeight, ratio = Math.min(devicePixelRatio || 1, 2);
+      renderer.setPixelRatio(small ? Math.min(ratio, 1.5) : ratio);
+      renderer.setSize(w, h, false);
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+      names.width = w * ratio;
+      names.height = h * ratio;
+      names.getContext("2d").setTransform(ratio, 0, 0, ratio, 0, 0);
+    }
+    addEventListener("resize", resize);
+
+    function close() {
+      if (closed) return;
+      closed = true;
+      cancelAnimationFrame(loop);
+      removeEventListener("keydown", onKey);
+      removeEventListener("keyup", onKey);
+      removeEventListener("blur", release);
+      removeEventListener("resize", resize);
+      tiles.forEach(dispose);
+      extras.forEach((o) => o.dispose());
+      sky.geometry.dispose();
+      sky.material.dispose();
+      renderer.dispose();
+      renderer.forceContextLoss();
+      behind.forEach((el) => (el.inert = false));
+      box.remove();
+      root.Flight3D.current = null;
+      document.getElementById("fly").focus();
+    }
+
+    // ---- Ablauf ----
+    function move(dt) {
+      const run = state.playing ? dt * state.rate : 0;
+      if (!state.free) {
+        state.t = Math.min(flight.time, state.t + run);
+        const f = Geo.flightAt(flight, state.t), pos = onRoute(f.leg, f.d);
+        Object.assign(state, { lat: pos.lat, lng: pos.lng, h: f.h, flown: f.d, leg: f.leg, kind: f.kind, bank: 0 });
+        const turnTo = bearing(stops[f.leg], stops[f.leg + 1]) - state.heading;
+        state.heading += Math.atan2(Math.sin(turnTo), Math.cos(turnTo)) * (1 - Math.exp(-dt * 2.5));
+        if (state.playing && state.t >= flight.time) play(false);
+        return;
+      }
+      const steer = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
+      state.bank += (steer * 0.5 - state.bank) * (1 - Math.exp(-dt * 4));
+      if (!run) return;
+      state.heading += state.bank * 0.9 * dt; // bewusst nicht mit dem Zeitraffer, sonst ist es nicht lenkbar
+      const d = SPEED * run;
+      state.lat += (d * Math.cos(state.heading)) / R / RAD;
+      state.lng += (d * Math.sin(state.heading)) / (R * Math.cos(state.lat * RAD)) / RAD;
+      state.h += ((keys.up ? 3 : 0) - (keys.down ? 4 : 0) - SPEED / ratio) * run;
+      state.h = Math.min(state.h, 6000);
+      const g = heightAt(state.lat, state.lng);
+      if (g && state.h < g.h + 2) {
+        state.h = g.h + 2;
+        state.landed = true;
+        play(false);
+      }
+    }
+
+    const look = new T.Vector3();
+    function aim() {
+      const ax = axes(state.lat, state.lng);
+      const dir = (h, p) => look.set(0, 0, 0).addScaledVector(ax.east, Math.sin(h) * Math.cos(p))
+        .addScaledVector(ax.north, Math.cos(h) * Math.cos(p)).addScaledVector(ax.up, Math.sin(p)).clone();
+      const at = place(state.lat, state.lng, state.h);
+      const yaw = state.heading + state.yaw;
+      const pitch = clamp(state.pitch - (state.chase ? 0.2 : 0.1), -1.5, 1.5);
+      const view = dir(yaw, pitch);
+      const eye = { lat: state.lat, lng: state.lng, h: state.h };
+      if (state.chase) {
+        const back = 34 * Math.cos(pitch), up = -34 * Math.sin(pitch) + 10;
+        eye.lat -= (back * Math.cos(yaw)) / R / RAD;
+        eye.lng -= (back * Math.sin(yaw)) / (R * Math.cos(eye.lat * RAD)) / RAD;
+        eye.h += up;
+      }
+      const g = heightAt(eye.lat, eye.lng);
+      if (g) eye.h = Math.max(eye.h, g.h + 8); // nie im Boden stecken, auch am Startplatz nicht
+      place(eye.lat, eye.lng, eye.h, camera.position);
+      camera.up.copy(ax.up);
+      camera.lookAt(view.add(camera.position));
+      camera.updateMatrixWorld();
+      sky.position.copy(camera.position);
+      sky.material.uniforms.up.value.copy(ax.up);
+      glider.visible = state.chase;
+      if (state.chase) {
+        glider.position.copy(at);
+        glider.up.copy(ax.up);
+        glider.lookAt(at.clone().sub(dir(state.heading, 0))); // Flugrichtung ist -z
+        glider.rotateZ(-state.bank);
+      }
+      return eye;
+    }
+
+    const hud = $(".hud dl"), rows = new Map();
+    function row(key, value, cls = "") {
+      if (!rows.has(key)) {
+        const dt = document.createElement("dt"), dd = document.createElement("dd");
+        dt.textContent = key;
+        hud.append(dt, dd);
+        rows.set(key, { dt, dd });
+      }
+      const { dt, dd } = rows.get(key);
+      dt.hidden = dd.hidden = value === null;
+      if (dd.textContent !== value) dd.textContent = value ?? "";
+      dd.className = cls;
+    }
+    let austrian = true;
+    function showHud() {
+      const g = heightAt(state.lat, state.lng);
+      const over = g && g.z === DEM_Z ? state.h - g.h : null; // nur aus der feinsten Kachel
+      row("Höhe", `${num(state.h)} m`, "big");
+      row("Über Grund", over === null ? "…" : `${num(Math.max(0, over))} m`, over !== null && over < reserve ? "big low" : "big");
+      const points = ["N", "NO", "O", "SO", "S", "SW", "W", "NW"];
+      row("Blick", points[mod(Math.round((state.heading + state.yaw) / (Math.PI / 4)), 8)]);
+      if (flight) {
+        const next = state.free ? null : stops[state.leg + 1];
+        const min = Math.floor(state.t / 60);
+        row("Strecke", next && `${num(state.flown / 1000, 1)} von ${num(total / 1000, 1)} km`);
+        row("Flugzeit", next && `${Math.floor(min / 60)}:${String(min % 60).padStart(2, "0")} h`);
+        row("Nächster", next && next.name);
+        row("Entfernung", next && `${num(Geo.distance(state, next) / 1000, 1)} km`);
+      }
+      const notes = [];
+      if (state.landed) notes.push("Gelandet. Mit „Weiter“ geht es 100 m höher weiter.");
+      else if (!state.free && state.kind === "climb") notes.push("Hier fehlt Höhe: Du steigst mit angenommenen 2 m/s.");
+      if (!austrian) notes.push("Gelände im Ausland gröber: Gipfel sind hier oft 35 m zu niedrig, manche über 85 m.");
+      const text = notes.join(" ");
+      if ($(".note").textContent !== text) $(".note").textContent = text;
+      if (flight && document.activeElement !== $(".time") || state.playing) $(".time").value = flight ? (state.t / flight.time) * 1000 : 0;
+    }
+
+    let loop = 0, before = performance.now(), slow = 0, started = false;
+    const opened = before;
+    function tick(now) {
+      loop = requestAnimationFrame(tick);
+      const dt = Math.min(0.1, Math.max(0, (now - before) / 1000));
+      before = now;
+      move(dt);
+      const eye = aim(), w = box.clientWidth, h = box.clientHeight, ctx = names.getContext("2d");
+      if (now - slow > 120) {
+        slow = now;
+        state.drawn = updateTiles(eye);
+        state.pending = pending;
+        loadSummits(eye);
+        chooseNames(eye, w, h, ctx);
+        showHud();
+        inAustria(state.lat, state.lng).then((yes) => (austrian = yes));
+        const ready = heightAt(state.lat, state.lng)?.z === DEM_Z && state.drawn > 0;
+        // Erst losfliegen, wenn das Gelände da ist, aber höchstens 12 Sekunden warten
+        if (!started && ((ready && pending < 6) || now - opened > 12000)) {
+          started = true;
+          $(".loading").hidden = true;
+          if (!calm) play(true);
+        }
+        if (started && !state.drawn) {
+          $(".loading").hidden = false;
+          $(".loading").textContent = "Gelände lädt noch. Wenn nichts kommt, prüf die Internetverbindung.";
+        } else if (started) $(".loading").hidden = true;
+      }
+      renderer.render(scene, camera);
+      drawNames(eye, w, h, ctx);
+    }
+
+    resize();
+    label();
+    gl.focus();
+    root.Flight3D.current = { state, summits, tiles, heightAt, renderer, camera, close };
+    loop = requestAnimationFrame(tick);
+  }
+
+  root.Flight3D = { open, current: null };
+})(this);
