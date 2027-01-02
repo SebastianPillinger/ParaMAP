@@ -58,7 +58,6 @@ footer span { margin-right: auto; }
 table { width: 100%; border-collapse: collapse; font-size: 15px; line-height: 1.45; }
 th, td { padding: 10px 14px 10px 0; text-align: left; vertical-align: top; border-top: 1px solid var(--line); }
 th { color: var(--soft); font-weight: 600; }
-mark { padding: 1px 6px; background: #ffe27a; }
 
 @media (max-width: 760px) {
   .wrap.intro { padding-top: 26px; padding-bottom: 24px; }
