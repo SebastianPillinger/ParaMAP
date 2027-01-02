@@ -65,7 +65,7 @@ if (store.get("luftraum") !== "aus") airLayer.addTo(map);
 const siteLayer = L.layerGroup();
 if (store.get("plaetze") !== "aus") siteLayer.addTo(map);
 // Die Windkarte braucht einen Worker und damit die Webseite. Sie lädt einige MB, also nie von selbst.
-const windMap = windLayer({ store, below: $("wind-map"), when: () => Date.parse($("when").value) || Date.now() });
+const windMap = windLayer({ store, below: $("wind-map"), when: departure });
 const overlays = [
   { key: "gipfel", title: "Gipfelnamen", layer: peaks },
   ...(hosted ? [
@@ -113,7 +113,6 @@ const KINDS = { frei: "Freie Strecke", flach: "Flaches Dreieck", fai: "FAI-Dreie
 const RADIUS = 400; // üblicher Zylinder, wenn kein eigener Radius gesetzt ist
 const routeButtons = [$("close-route"), $("reverse"), $("share"), $("qr"), $("save").querySelector("button"),
   ...document.querySelectorAll("[data-export]")];
-let lastPlan = null; // letzte fertige Planung, für die Höhe der Windvorhersage
 let spaces = []; // geladene Lufträume
 const handles = []; // Plus-Griffe in der Mitte der Abschnitte; handles[i] gehört zu Abschnitt i
 const faiLayer = L.layerGroup().addTo(map), cylinderLayer = L.layerGroup().addTo(map);
@@ -123,6 +122,7 @@ const faiLayer = L.layerGroup().addTo(map), cylinderLayer = L.layerGroup().addTo
 const points = [];
 let profileRun = 0;
 let flightData = null; // geplante Strecke für den 3D-Flug
+let planning = null; // läuft gerade: Versprechen, das mit der Planung fertig wird
 let redraw = null; // zeichnet das Profil nach einer Größenänderung neu
 
 const height = (p) => p.custom ?? p.ground;
@@ -229,19 +229,32 @@ for (const id of ["ratio", "reserve", "speed", "climb"]) {
     render();
   };
 }
-$("fly").onclick = async () => {
+// Alles, was der 3D-Flug braucht. null, wenn die Strecke so nicht zu fliegen ist.
+async function flightRoute() {
+  let now;
+  do await (now = planning); while (now !== planning); // inzwischen neu gerechnet
   const stops = points.map((p, i) => {
     const { lat, lng } = p.marker.getLatLng();
     return { lat, lng, name: name(i), ground: p.ground ?? height(p) };
   });
+  if (stops.length > 1) return flightData && { ...flightData, stops };
   const set = settings();
-  const route = flightData ?? {
-    legs: [], plan: null, ...set, ratio: set.ratio || 8,
+  return {
+    stops, legs: [], plan: null, ...set, ratio: set.ratio || 8, air: (await loadAir(stops, set)).air,
     start: points[0].custom ?? points[0].ground + 100, // ohne eigene Höhe 100 m über dem Boden
   };
+}
+$("fly").onclick = async () => {
   $("fly").disabled = true;
   try {
-    await Flight3D.open({ ...route, stops, store, when: $("when").value });
+    const route = await flightRoute();
+    if (!route) throw new Error($("verdict").textContent);
+    await Flight3D.open({ ...route, store, when: Sun.local(departure()),
+      restart: async (when) => { // neue Startzeit: mit dem Wind dieser Zeit neu rechnen
+        $("when").value = when;
+        render();
+        return (await flightRoute()) ?? { problem: $("verdict").textContent };
+      } });
     showError("");
   } catch (e) {
     showError(e.message);
@@ -274,7 +287,7 @@ function render() {
   $("points").replaceChildren(...points.map((p, i) => row(p, i)));
   const run = ++profileRun;
   flightData = null;
-  lastPlan = null;
+  planning = null;
   const result = points.length > 1 ? Task.score(points.map((p) => p.marker.getLatLng())) : null;
   drawFai(result);
   for (const b of routeButtons) b.disabled = points.length < 2;
@@ -310,7 +323,7 @@ function render() {
   verdict("", "Gelände entlang der Linie wird geprüft …");
   $("result").hidden = false;
   showProfile(true);
-  planRoute(run, g);
+  planning = planRoute(run, g);
 }
 
 function row(p, i) {
@@ -396,54 +409,84 @@ async function planRoute(run, g) {
     verdict("bad", text);
   };
   if (!(ratio > 0)) return fail("Trag die Gleitzahl deines Schirms ein, um die Strecke zu planen.");
-  const ground = points.slice(1).map((p, i) =>
-    Task.overGround(Task.bearing(points[i].marker.getLatLng(), p.marker.getLatLng()), set));
-  const stuck = ground.indexOf(null);
-  if (stuck >= 0)
-    return fail(`Bei ${num(set.wind.speed * 3.6)} km/h Wind kommst du auf dem Abschnitt ${stuck + 1} → ${stuck + 2} nicht voran.`);
   const step = Math.max(30, g.dist / 1500);
+  const stops = points.map((p) => p.marker.getLatLng());
+  const weather = loadAir(stops, set); // meldet Fehler selbst
   let legs;
   try {
     legs = await Promise.all(points.slice(1).map(async (p, i) => {
-      const s = Geo.samples(points[i].marker.getLatLng(), p.marker.getLatLng(), step, 3000);
+      const s = Geo.samples(stops[i], stops[i + 1], step, 3000);
       const heights = await Promise.all(s.map((q) => elevation(q.lat, q.lng)));
-      return { track: s.map((q, k) => ({ ...q, ground: heights[k] })), target: height(p), ...ground[i] };
+      return { track: s.map((q, k) => ({ ...q, ground: heights[k] })), target: height(p) };
     }));
   } catch {
     if (run === profileRun) fail("Das Gelände entlang der Strecke konnte nicht geladen werden.");
     return;
   }
+  const { air, samples, trouble } = await weather;
   if (run !== profileRun) return; // Linie wurde inzwischen geändert
 
+  legs.forEach((leg, i) => {
+    const course = Task.bearing(stops[i], stops[i + 1]), spots = leg.track.map(air.spot);
+    leg.wind = (k, h, t) => air.wind(spots[k], h, t);
+    leg.air = (k, h, t) => Task.overGround(course, { ...set, wind: leg.wind(k, h, t) });
+  });
   const start = height(points[0]);
-  const plan = Geo.plan(legs, { ratio, reserve, launch: points[0].custom === null });
+  const plan = Geo.route(legs, start, { ...set, launch: points[0].custom === null });
+  if (plan.stuck) {
+    const { leg, k, h, t } = plan.stuck, wind = legs[leg].wind(k, h, t);
+    return fail(`Auf dem Abschnitt ${leg + 1} → ${leg + 2} kommst du bei ${km(legs[leg].track[k].d)} nicht voran: ` +
+      `In ${num(h)} m weht es mit ${windText(wind)}.` +
+      (h > legs[leg].target + 1500 ? " So hoch müsstest du dort sein, um ohne Steigen anzukommen: Setz Zwischenpunkte, wo du Thermik erwartest." : ""));
+  }
   const missing = plan.nonstop - start;
-  const arrival = start - plan.sink - height(points[points.length - 1]);
+  const arrival = plan.arrival - height(points[points.length - 1]);
   if (missing <= 5) {
     verdict("ok", `Vom Start mit ${num(start)} m geht es ohne Nachsteigen bis ans Ziel, ` +
       `Ankunft rund ${num(arrival)} m über dem Zielpunkt.`);
+  } else if (plan.nonstop === Infinity) {
+    verdict("bad", "Ohne Nachsteigen geht es bei diesem Wind nicht bis ans Ziel.");
   } else {
     verdict("bad", `Ohne Nachsteigen müsstest du am Start auf ${num(plan.nonstop)} m sein, ` +
       `das sind ${num(missing)} m mehr als eingetragen.`);
   }
   if (plan.legs.some((l) => l.depart > 4000))
     $("verdict").textContent += " Mindestens ein Abschnitt ist für einen einzigen Gleitflug zu lang: Setz dort Zwischenpunkte, wo du Thermik erwartest.";
+  if (trouble) $("verdict").textContent += " Achtung: ohne Wind gerechnet, weil die Vorhersage fehlt.";
   $("plan").hidden = false;
   $("plan").tBodies[0].replaceChildren(...plan.legs.map((leg, i) => planRow(leg, i, legs[i], start, plan)));
-  flightData = { legs, plan, start, ...set };
-  lastPlan = plan;
-  const flight = Geo.flight(plan.legs, start, set);
+  flightData = { legs, plan, start, ...set, air };
+  const { flight } = plan;
+  if (samples) {
+    const from = departure(), gust = Forecast.gust(samples, from, from + flight.time * 1000);
+    if (gust !== null) $("forecast-text").textContent += ` Böen am Boden entlang der Strecke bis ${num(gust * 3.6)} km/h.`;
+    if (!Forecast.wind(air.spot(stops.at(-1)), 1000, from + flight.time * 1000))
+      $("forecast-text").textContent += " Gegen Ende des Flugs reicht die Vorhersage nicht mehr, dort ist ohne Wind gerechnet.";
+  }
   const min = Math.round(flight.time / 60);
   [...$("total").children].find((el) => el.textContent === "…")
     ?.replaceChildren(`${Math.floor(min / 60)}:${String(min % 60).padStart(2, "0")} h`);
-  const air = airAlong(legs, plan, flight);
-  showHits(air);
+  const zones = airAlong(legs, plan, flight);
+  showHits(zones);
   $("fly").disabled = false;
-  redraw = () => drawProfile(legs, plan, start, air);
+  redraw = () => drawProfile(legs, plan, start, zones);
   redraw();
 }
 
-function planRow(leg, i, { track }, start, plan) {
+// Mittlerer Wind auf einem Abschnitt, auf dem Weg, den man wirklich fliegt
+function meanWind({ wind }, { h, t }) {
+  let u = 0, v = 0;
+  for (let k = 0; k < h.length; k++) {
+    const w = wind(k, h[k], t[k]), from = (w.from * Math.PI) / 180;
+    u -= (w.speed * Math.sin(from)) / h.length;
+    v -= (w.speed * Math.cos(from)) / h.length;
+  }
+  return Wind.toWind(u, v);
+}
+
+function planRow(leg, i, way, start, plan) {
+  const { track } = way, glide = plan.flight.parts.find((p) => p.kind === "glide" && p.leg === i);
+  const wind = meanWind(way, glide);
   const tr = document.createElement("tr");
   const cell = (main, ...notes) => {
     const td = document.createElement("td");
@@ -457,8 +500,9 @@ function planRow(leg, i, { track }, start, plan) {
   // Was am Ausgangspunkt fehlt: am Start gegenüber der eigenen Höhe, sonst gegenüber der Ankunft davor.
   const climb = leg.depart - (i === 0 ? start : plan.legs[i - 1].arrive);
   tr.append(
-    cell(`${i + 1} → ${i + 2}`, km(leg.dist),
-      $("wind-speed").valueAsNumber > 0 && `${num(leg.speed * 3.6)} km/h, Gleitzahl ${num(leg.ratio, 1)} über Grund`,
+    cell(`${i + 1} → ${i + 2}`, `${km(leg.dist)}, ab ${clock(departure() + glide.t0 * 1000)} Uhr`,
+      wind.speed > 0 && `Wind im Mittel ${windText(wind)}`,
+      wind.speed > 0 && `${num(leg.speed * 3.6)} km/h, Gleitzahl ${num(leg.ratio, 1)} über Grund`,
       leg.obstacle > 0 && leg.obstacle < leg.dist && `Gelände bei ${km(leg.obstacle)} zählt`),
     cell(`${num(leg.depart)} m`, `${num(leg.depart - track[0].ground)} m ü. Grund`,
       climb > 5 && `${num(climb)} m steigen`),
@@ -474,9 +518,9 @@ function drawProfile(legs, plan, start, air) {
   const last = plan.legs[plan.legs.length - 1];
   const dist = last.base + last.dist;
   const ground = legs.flatMap(({ track }, i) => track.map((q) => [plan.legs[i].base + q.d, q.ground]));
-  const need = plan.legs.flatMap((l) => [[l.base, l.depart], [l.base + l.dist, l.arrive]]);
+  const need = plan.legs.map((l, i) => legs[i].track.map((q, k) => [l.base + q.d, l.h[k]]));
   const lo = Math.min(...ground.map((q) => q[1]));
-  let hi = Math.max(start, ...ground.map((q) => q[1]), ...need.map((q) => q[1]));
+  let hi = Math.max(start, ...ground.map((q) => q[1]), ...need.flat().map((q) => q[1]));
   if (air.length) hi += (hi - lo) * 0.15; // Platz, um Lufträume knapp darüber zu sehen
   const x = (d) => left + (d / (dist || 1)) * (W - left - right);
   const y = (h) => top + ((hi - h) / (hi - lo || 1)) * (H - top - bottom);
@@ -496,19 +540,12 @@ function drawProfile(legs, plan, start, air) {
     if (!list.some((q) => q.hi > q.lo)) continue;
     add("polygon", { class: `air ${space.level}`, points: pts([...list.map((q) => [q.d, q.hi]), ...list.reverse().map((q) => [q.d, q.lo])]) });
   }
+  const floor = legs.flatMap(({ track }, i) => track.slice(i ? 1 : 0).map((q) => q.ground));
   // Eigener Gleitweg ab Start, bis er auf den Boden trifft
-  const wing = [[0, start]];
-  let h = start;
-  glide: for (const [i, l] of plan.legs.entries()) {
-    for (const q of legs[i].track) {
-      const d = l.base + q.d, now = h - q.d / l.ratio;
-      if (d >= 200 && now < q.ground) {
-        wing.push([d, now]);
-        break glide;
-      }
-    }
-    h -= l.dist / l.ratio;
-    wing.push([l.base + l.dist, h]);
+  const wing = [];
+  for (const [i, [d, h]] of plan.wing.entries()) {
+    wing.push([d, h]);
+    if (d >= 200 && h < floor[i]) break;
   }
   add("polyline", { class: "wing", points: pts(wing) });
 
@@ -524,7 +561,7 @@ function drawProfile(legs, plan, start, air) {
     free = x(d) + (i === 0 ? 1 : 0.5) * label.length * 6.2;
   });
   plan.legs.forEach((l, i) => {
-    add("polyline", { class: "need", points: pts([[l.base, l.depart], [l.base + l.dist, l.arrive]]) });
+    add("polyline", { class: "need", points: pts(need[i]) });
     const before = plan.legs[i - 1];
     if (before && l.depart > before.arrive)
       add("line", { class: "climb", x1: x(l.base), x2: x(l.base), y1: y(before.arrive), y2: y(l.depart) });
@@ -552,63 +589,66 @@ function settings() {
   };
 }
 const compass = (deg) => ["N", "NO", "O", "SO", "S", "SW", "W", "NW"][Math.round(deg / 45) % 8];
-function showWind() {
-  const { from, speed } = settings().wind;
-  $("wind-short").textContent = speed ? ` ${num(speed * 3.6)} km/h aus ${compass(from)}` : "";
-}
-for (const id of ["wind-from", "wind-speed"]) {
-  $(id).oninput = () => {
-    $("forecast-text").textContent = ""; // die Werte sind jetzt eigene
-    showWind();
-    render();
-  };
-}
+const windText = ({ from, speed }) => `${num(speed * 3.6)} km/h aus ${compass(from)}`;
+const clock = (ms) => Sun.local(ms).slice(11);
 
-const LEVELS = [925, 900, 850, 800, 700, 600];
+// ---- Abflugzeit und Vorhersage ----
 {
-  const t = new Date();
-  if (t.getHours() >= 15) t.setDate(t.getDate() + 1);
-  const two = (v) => String(v).padStart(2, "0");
-  $("when").value = `${t.getFullYear()}-${two(t.getMonth() + 1)}-${two(t.getDate())}T13:00`;
+  const at = Sun.local(Date.now() + 9 * 3600000); // ab 15 Uhr der nächste Tag
+  $("when").value = `${at.slice(0, 10)}T13:00`;
 }
-$("forecast").onclick = async () => {
-  const say = (text) => ($("forecast-text").textContent = text);
-  const hour = $("when").value.slice(0, 13) + ":00";
-  if (!points.length || hour.length !== 16) return say("Wähl zuerst Tag und Uhrzeit.");
-  const box = L.latLngBounds(points.map((p) => p.marker.getLatLng())), mid = box.getCenter();
-  $("forecast").disabled = true;
-  say("Vorhersage wird geholt …");
-  try {
-    const legs = lastPlan?.legs;
-    const h = legs ? legs.reduce((sum, l) => sum + (l.depart + l.arrive) / 2, 0) / legs.length
-      : (await elevation(mid.lat, mid.lng)) + 1000;
-    const fields = LEVELS.flatMap((l) => ["wind_speed", "wind_direction", "geopotential_height"].map((v) => `${v}_${l}hPa`));
-    const url = "https://api.open-meteo.com/v1/forecast?" + new URLSearchParams({
-      latitude: mid.lat.toFixed(2), longitude: mid.lng.toFixed(2), hourly: [...fields, "wind_gusts_10m"].join(","),
-      wind_speed_unit: "ms", timezone: "auto", start_hour: hour, end_hour: hour,
-    });
-    const answer = await fetch(url);
-    if (answer.status === 429) return say("Open-Meteo hat für heute zu viele Anfragen von deinem Anschluss. Versuch es später wieder.");
-    if (!answer.ok) throw new Error("Anfrage abgelehnt");
-    const now = (await answer.json()).hourly;
-    const levels = LEVELS.map((l) => ({
-      h: now[`geopotential_height_${l}hPa`]?.[0], from: now[`wind_direction_${l}hPa`]?.[0], speed: now[`wind_speed_${l}hPa`]?.[0],
-    })).filter((l) => [l.h, l.from, l.speed].every(Number.isFinite));
-    if (!levels.length) throw new Error("keine Werte");
-    const wind = Task.windAt(levels, h);
-    $("wind-from").value = Math.round(wind.from) % 360;
-    $("wind-speed").value = Math.round(wind.speed * 3.6);
-    showWind();
-    render();
-    const gust = now.wind_gusts_10m?.[0];
-    say(`In ${num(Math.round(h / 50) * 50)} m: ${num(wind.speed * 3.6)} km/h aus ${compass(wind.from)}.` +
-      (Number.isFinite(gust) ? ` Böen am Boden bis ${num(gust * 3.6)} km/h.` : ""));
-  } catch {
-    say("Die Vorhersage ist nicht erreichbar. Möglich ist sie ab heute für rund zwei Wochen.");
-  } finally {
-    $("forecast").disabled = !points.length;
+function departure() {
+  const ms = Sun.moment($("when").value);
+  return Number.isNaN(ms) ? Date.now() : ms;
+}
+// Der Wind für die Rechnung: air.wind(air.spot(Ort), Höhe, Sekunden nach dem Abflug).
+// air.follow(Ort) lädt beim Selbstfliegen die Vorhersage nach, wenn man weit von der Strecke weg ist.
+async function loadAir(stops, set) {
+  const mode = $("wind-mode").value, from = departure();
+  const fixed = { spot: () => null, wind: () => (mode === "own" ? set.wind : { from: 0, speed: 0 }), follow() {}, calm: mode !== "own" };
+  const say = (text) => { if (mode === $("wind-mode").value && from === departure()) $("forecast-text").textContent = text; };
+  if (mode !== "forecast") {
+    say("");
+    return { air: fixed };
   }
+  say("Windvorhersage wird geladen …");
+  const midnight = Sun.moment(`${Sun.local(from).slice(0, 10)}T00:00`);
+  const spot = (q) => Forecast.weights(samples, q);
+  let samples;
+  try {
+    samples = await Forecast.load(Forecast.along(stops, Geo), midnight);
+    if (!Forecast.wind(spot(stops[0]), 1000, from)) throw new Error("so weit reicht sie nicht, möglich ist rund eine Woche");
+  } catch (e) {
+    const why = e instanceof TypeError ? "keine Verbindung" : e.message;
+    say(`Keine Windvorhersage: ${why}. Gerechnet ist ohne Wind.`);
+    return { air: { ...fixed, calm: true }, trouble: true };
+  }
+  say(`Wind nach Ort, Höhe und Uhrzeit aus dem Modell ICON, Abflug ${clock(from)} Uhr.`);
+  let busy = false;
+  const extra = [...samples]; // für das Selbstfliegen kommen Orte dazu, die Planung bleibt bei ihren
+  const air = {
+    spot, calm: false,
+    wind: (near, h, t) => Forecast.wind(near, h, from + t * 1000) ?? { from: 0, speed: 0 },
+    near: (q) => Forecast.weights(extra, q),
+    follow(q) {
+      if (busy || extra.some((s) => Forecast.metres(s, q) < 5000)) return;
+      busy = true;
+      Forecast.load([q], midnight).then((list) => extra.push(...list), () => {}).finally(() => setTimeout(() => (busy = false), 2000));
+    },
+  };
+  return { air, samples };
+}
+function showWindMode() {
+  $("own-wind").hidden = $("wind-mode").value !== "own";
+}
+if (["own", "none"].includes(store.get("wind-modus"))) $("wind-mode").value = store.get("wind-modus");
+showWindMode();
+$("wind-mode").onchange = () => {
+  store.set("wind-modus", $("wind-mode").value);
+  showWindMode();
+  render();
 };
+for (const id of ["when", "wind-from", "wind-speed"]) $(id).onchange = render;
 
 // Grüne Bereiche für den dritten Wendepunkt: zum besten Dreieck, sonst zum letzten Abschnitt.
 function drawFai(result) {
@@ -745,7 +785,7 @@ $("air-clear").onclick = () => {
 function airAlong(legs, plan, flight) {
   if (!spaces.length) return [];
   const track = flight.parts.filter((p) => p.kind === "glide").flatMap((p) => legs[p.leg].track.map((q, k, all) => {
-    const h = p.h0 + ((p.h1 - p.h0) * q.d) / (p.d1 - p.d0 || 1);
+    const h = p.h[k];
     const climb = k === 0 && flight.parts.find((c) => c.kind === "climb" && c.leg === p.leg);
     return { lat: q.lat, lng: q.lng, d: p.d0 + q.d, ground: q.ground, h: climb ? [climb.h0, h] : [h] };
   }));
@@ -774,7 +814,8 @@ function setRoute(list, set = {}, loose = false) {
   const fields = { g: "ratio", m: "reserve", v: "speed", c: "climb", w: "wind-from", k: "wind-speed" };
   for (const k in fields) if (set[k] >= 0) $(fields[k]).value = set[k];
   if (set.z !== undefined) $("cylinders").checked = set.z === 1;
-  showWind();
+  if (set.k > 0) $("wind-mode").value = "own"; // Link mit eigenem Wind
+  showWindMode();
   list.forEach((p, i) => insert([p.lat, p.lng], i, { h: p.h || null, r: p.r, name: /^Punkt \d+$/.test(p.name) ? null : p.name, loose: loose && !!p.h }));
   if (list.length) map.fitBounds(L.latLngBounds(list.map((p) => [p.lat, p.lng])), { padding: [40, 40], maxZoom: 13 });
   else render();
@@ -783,12 +824,11 @@ function hash(wind = true) {
   const set = settings(), value = (id) => $(id).value;
   return Files.toHash(route(), {
     g: value("ratio"), m: value("reserve"), v: value("speed"), c: value("climb"), z: $("cylinders").checked ? 1 : 0,
-    ...(wind && set.wind.speed ? { w: value("wind-from"), k: value("wind-speed") } : {}),
+    ...(wind && $("wind-mode").value === "own" && set.wind.speed ? { w: value("wind-from"), k: value("wind-speed") } : {}),
   });
 }
 let ready = false; // erst merken, wenn die letzte Strecke geladen ist
 function remembered() {
-  $("forecast").disabled = !points.length;
   $("qr-box").hidden = $("share-link").hidden = true; // gehören zur alten Strecke
   if (ready) store.set("strecke", points.length ? hash(false) : ""); // der Wind von heute gilt morgen nicht mehr
 }
