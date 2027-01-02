@@ -112,6 +112,8 @@ input[type="text"], input[type="datetime-local"] { min-width: 0; padding: 5px 6p
 .plus[hidden] { display: none; }
 #insert-hint { font-size: 13px; color: #55616d; }
 .pin { display: grid; place-items: center; border-radius: 50%; background: #c2185b; color: #fff; border: 2px solid #fff; box-shadow: 0 1px 4px #0008; font: 600 12px system-ui, sans-serif; }
+.site-links { display: flex; gap: 16px; margin-bottom: 8px; font-size: 13px; }
+.site-links a { color: #1f5fa8; }
 @media (max-width: 700px) {
   body { flex-direction: column; }
   main { flex: 0 0 62%; min-height: 0; }

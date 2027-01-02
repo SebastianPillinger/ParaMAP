@@ -1,0 +1,76 @@
+/* Startseite, Impressum und Datenschutz. Die Karte hat ihre eigene style.css. */
+:root { --ink: #1c2733; --soft: #55616d; --line: #d9d3c6; --paper: #fbf9f4; --go: #1d7a46; --go-dark: #155c34; --route: #c2185b; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 17px/1.55 system-ui, sans-serif; }
+img { display: block; max-width: 100%; height: auto; }
+a { color: #1f5fa8; }
+a:focus-visible { outline: 3px solid #1f5fa8; outline-offset: 3px; }
+.wrap { max-width: 1080px; margin: 0 auto; padding: 0 24px; }
+h1, h2, h3 { line-height: 1.15; text-wrap: balance; }
+p { margin: 0 0 14px; }
+
+.wrap.top { padding-top: 20px; }
+.brand { font-weight: 800; font-size: 20px; letter-spacing: -.01em; color: var(--ink); text-decoration: none; }
+.brand span { color: var(--route); }
+
+/* Startseite */
+.wrap.intro { padding-top: 36px; padding-bottom: 32px; }
+.intro h1 { max-width: 17ch; margin: 0 0 14px; font-size: clamp(34px, 5.6vw, 60px); font-weight: 800; letter-spacing: -.025em; }
+.intro p { max-width: 54ch; margin: 0; font-size: 19px; color: var(--soft); }
+.open-map { position: relative; display: block; max-width: 1500px; margin: 0 auto; border-block: 1px solid var(--line); overflow: hidden; }
+.open-map img { width: 100%; }
+.button { display: inline-block; padding: 14px 24px; border-radius: 6px; background: var(--go); color: #fff; font-weight: 700; font-size: 19px; text-decoration: none; }
+.open-map .button { position: absolute; left: 50%; top: 58%; transform: translateX(-50%); box-shadow: 0 3px 16px #0007; white-space: nowrap; }
+.open-map:hover .button, .button:hover { background: var(--go-dark); }
+.credit { margin-top: 8px; margin-bottom: 0; font-size: 13px; color: var(--soft); }
+.credit a { color: inherit; }
+
+.steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 32px; margin: 0; padding: 0; list-style: none; counter-reset: step; }
+.steps li { counter-increment: step; }
+.steps li::before { content: counter(step); display: grid; place-items: center; width: 34px; height: 34px; margin-bottom: 12px; border-radius: 50%; border: 3px solid #fff; box-shadow: 0 0 0 1px var(--line); background: var(--route); color: #fff; font-weight: 700; font-size: 16px; }
+section.wrap { padding-top: 72px; }
+h2 { margin: 0 0 24px; font-size: 30px; letter-spacing: -.015em; }
+h3 { margin: 0 0 6px; font-size: 19px; }
+.flight { display: grid; grid-template-columns: 1.5fr 1fr; gap: 40px; align-items: center; }
+.flight h2 { margin-bottom: 14px; }
+.flight img { border-radius: 6px; }
+.more { display: grid; grid-template-columns: repeat(2, 1fr); gap: 0 40px; margin: 0; }
+.more div { padding: 14px 0; border-top: 1px solid var(--line); }
+.more dt { font-weight: 700; }
+.more dd { margin: 0; color: var(--soft); }
+.safety { margin-top: 64px; padding: 22px 26px; border-left: 5px solid #b3261e; background: #fcedec; }
+.safety h2 { font-size: 21px; margin-bottom: 8px; }
+.safety p { max-width: 75ch; margin: 0; }
+.wrap .again { padding-top: 34px; text-align: center; }
+footer { margin-top: 64px; border-top: 1px solid var(--line); }
+footer .wrap { padding-top: 22px; padding-bottom: 32px; display: flex; flex-wrap: wrap; gap: 8px 24px; font-size: 15px; color: var(--soft); }
+footer span { margin-right: auto; }
+
+/* Impressum und Datenschutz */
+.text { max-width: 760px; }
+.text h1 { margin: 40px 0 20px; font-size: 38px; letter-spacing: -.02em; }
+.text h2 { margin: 38px 0 10px; font-size: 22px; }
+.text li { margin-bottom: 8px; }
+.data { display: grid; grid-template-columns: max-content 1fr; gap: 6px 24px; }
+.data dt { color: var(--soft); }
+.data dd { margin: 0; }
+.scroll { overflow-x: auto; margin-bottom: 16px; }
+table { width: 100%; border-collapse: collapse; font-size: 15px; line-height: 1.45; }
+th, td { padding: 10px 14px 10px 0; text-align: left; vertical-align: top; border-top: 1px solid var(--line); }
+th { color: var(--soft); font-weight: 600; }
+
+@media (max-width: 760px) {
+  .wrap.intro { padding-top: 26px; padding-bottom: 24px; }
+  .open-map .button { top: 64%; }
+  .steps, .flight, .more { grid-template-columns: 1fr; }
+  .steps { gap: 26px; }
+  .flight { gap: 22px; }
+  section.wrap { padding-top: 52px; }
+  .data { grid-template-columns: 1fr; gap: 0; }
+  .data dd { margin-bottom: 12px; }
+  table, tbody, tr, td { display: block; }
+  thead { display: none; }
+  tr { padding: 12px 0; border-top: 1px solid var(--line); }
+  td { padding: 0 0 4px; border: 0; }
+  td:first-child { font-weight: 700; }
+}
