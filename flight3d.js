@@ -10,6 +10,7 @@
   const small = matchMedia("(pointer: coarse)").matches;
   const SEG = small ? 64 : 96; // Gitterfelder je Kachel
   const MAX_TILES = small ? 110 : 220;
+  const RASTER = 1024; // Seitenlänge der Schattenraster
   const DETAIL = small ? 1.2 : 1.5; // größer = feinere Kacheln in der Ferne
 
   const num = (v, digits = 0) =>
@@ -24,7 +25,7 @@
   function loadThree() {
     library ??= new Promise((resolve, reject) => {
       const s = document.createElement("script");
-      s.src = "vendor/three/three.js";
+      s.src = "vendor/three/three.js?2"; // Zahl erhöhen, wenn sich der Inhalt ändert
       s.onload = resolve;
       s.onerror = () => {
         library = null;
@@ -129,6 +130,76 @@
     return Math.min(d[i], d[i + 1], d[i + 2]) < 250;
   }
 
+  // ---- Sonne ----
+  const mix = (a, b, f) => a + (b - a) * f;
+  const ease = (lo, hi, v) => {
+    const f = clamp((v - lo) / (hi - lo), 0, 1);
+    return f * f * (3 - 2 * f);
+  };
+  // Lichtfarben zur Sonnenhöhe in Grad: tief stehende Sonne ist schwächer und wärmer. Die Helligkeit
+  // passt sich an wie das Auge, damit auch ein Wintermorgen erkennbar bleibt.
+  function daylight(altitude) {
+    const a = Math.max(altitude, -1), mass = 1 / (Math.sin(Math.max(a, 0) * RAD) + 0.50572 * (Math.max(a, 0) + 6.07995) ** -1.6364);
+    const up = ease(-0.8, 1.2, altitude), day = ease(-8, 8, altitude);
+    const sun = [0.09, 0.14, 0.25].map((k) => up * Math.exp(-k * (mass - 1.15)));
+    const sky = [0.31, 0.36, 0.43].map((v) => v * mix(0.3, 1, day));
+    const scale = Math.min(1.7, 1.5 / (sun[1] * Math.max(0.6, Math.sin(Math.max(a, 0) * RAD)) + 0.36));
+    return { sun: sun.map((v) => v * scale), sky: sky.map((v) => v * scale), day, warm: day * (1 - ease(2, 14, altitude)) };
+  }
+
+  const TERRAIN_VERTEX = `
+    attribute float ground;
+    varying vec2 at; varying float height; varying float far;
+    void main() {
+      at = uv; height = ground;
+      vec4 p = modelViewMatrix * vec4(position, 1.0);
+      far = -p.z;
+      gl_Position = projectionMatrix * p;
+    }`;
+  // near und wide: Schattengrenzen (Höhe, unter der ein Punkt im Schatten liegt) fein ums Auge und grob bis 50 km.
+  const TERRAIN_FRAGMENT = `
+    precision highp float; precision highp sampler2D;
+    uniform sampler2D map; uniform sampler2D slope; uniform sampler2D near; uniform sampler2D wide;
+    uniform vec3 nearAt; uniform vec3 wideAt; uniform vec2 ready;
+    uniform vec3 toSun; uniform vec3 sunColor; uniform vec3 skyColor; uniform float lit;
+    uniform vec3 haze; uniform float density;
+    varying vec2 at; varying float height; varying float far;
+    float corner(sampler2D m, ivec2 p, float soft) {
+      return smoothstep(-soft, 0.0, height - texelFetch(m, p, 0).r);
+    }
+    float light(sampler2D m, vec2 p, float soft) {
+      vec2 q = clamp(p * ${RASTER}.0 - 0.5, vec2(0.0), vec2(${RASTER}.0 - 1.01)), f = fract(q);
+      ivec2 i = ivec2(q);
+      return mix(mix(corner(m, i, soft), corner(m, i + ivec2(1, 0), soft), f.x),
+        mix(corner(m, i + ivec2(0, 1), soft), corner(m, i + ivec2(1, 1), soft), f.x), f.y);
+    }
+    float inside(vec2 p) {
+      vec2 d = min(p, 1.0 - p);
+      return smoothstep(0.0, 0.03, min(d.x, d.y));
+    }
+    void main() {
+      vec2 south = vec2(at.x, 1.0 - at.y);
+      vec3 color = texture2D(map, at).rgb;
+      vec4 s = texture2D(slope, south);
+      vec3 n = vec3(s.rg * 2.0 - 1.0, 0.0);
+      n.z = sqrt(max(0.01, 1.0 - dot(n.xy, n.xy)));
+      if (lit > 0.5) {
+        vec2 a = nearAt.xy + south * nearAt.z, b = wideAt.xy + south * wideAt.z;
+        float w = inside(b) * ready.y, k = inside(a) * ready.x, shine = 1.0;
+        if (w > 0.0 && k < 1.0) shine = mix(1.0, light(wide, b, 35.0), w);
+        if (k > 0.0) shine = mix(shine, light(near, a, 10.0), k);
+        color *= sunColor * max(0.0, dot(n, toSun)) * shine + skyColor * (0.55 + 0.45 * n.z);
+      } else {
+        // Ohne Sonnenstand: Luftbild unverändert, Relief mit Licht aus Nordwest
+        vec3 m = normalize(vec3(n.xy * 1.2, n.z));
+        color *= mix(1.0, pow(0.35 + 0.92 * max(0.0, dot(m, vec3(-0.5, 0.5, 0.7071))), 2.2), s.b);
+      }
+      float fog = 1.0 - exp(-density * density * far * far);
+      gl_FragColor = vec4(mix(color, haze, fog), 1.0);
+      #include <colorspace_fragment>
+    }`;
+  let lastStart = null; // zuletzt gewählte Startzeit: { from: Zeit aus der Planung, ms }
+
   // ---- Ansicht ----
   const PAGE = `
     <canvas class="gl" tabindex="0" aria-label="3D-Ansicht. Ziehen zum Umschauen, Mausrad zum Zoomen."></canvas>
@@ -138,9 +209,18 @@
     <div class="about" hidden>
       <p><b>Was stimmt:</b> Gelände, Gipfel, Flughöhe und Erdkrümmung sind im Maßstab 1:1, nichts ist überhöht. In Österreich weichen Gipfel im Gelände meist nur rund 2 m von der Karte ab, in 9 von 10 Fällen unter 9 m.</p>
       <p><b>Gröber im Ausland und direkt an der Grenze:</b> Dort sind Gipfel im Gelände typisch 35 m zu niedrig, manche über 85 m. Plan dort mehr Reserve ein. Die Zahl am Gipfelnamen ist die Höhe aus OpenStreetMap.</p>
-      <p><b>Was fehlt:</b> Thermik, Auf- und Abwinde, Wolken, Lufträume, Seilbahnen, Leitungen, Bäume und Häuser. Geflogen wird mit Gleitzahl, Geschwindigkeit und Wind aus der Planung. Reicht die Höhe nicht, steigst du am Punkt mit dem dort eingestellten Steigwert. Ob es dort wirklich trägt, weiß die Ansicht nicht.</p>
+      <p><b>Sonne:</b> Der Stand stimmt auf wenige Hundertstel Grad. Bergschatten sind bis rund 13 km um dich mit 26 m Raster gerechnet, bis rund 50 km gröber, weiter weg gar nicht. Die Farben des Lichts sind nachempfunden. Die Schatten, die schon im Luftbild sind, bleiben sichtbar.</p>
+      <p><b>Was fehlt:</b> Thermik, Auf- und Abwinde, Wolken, Schnee, Lufträume, Seilbahnen, Leitungen, Bäume und Häuser. Geflogen wird mit Gleitzahl, Geschwindigkeit und Wind aus der Planung. Reicht die Höhe nicht, steigst du am Punkt mit dem dort eingestellten Steigwert. Ob es dort wirklich trägt, weiß die Ansicht nicht.</p>
       <p><b>Bedienung:</b> Ziehen zum Umschauen, Mausrad oder zwei Finger zum Zoomen, Doppelklick schaut wieder nach vorn. Leertaste hält an. Beim Selbstfliegen lenkst du mit den Pfeiltasten, ↑ steigt, ↓ sinkt schneller.</p>
       <p>Nur zum Anschauen und Planen, nicht zum Navigieren.</p>
+    </div>
+    <div class="sunbox" hidden>
+      <label><input class="sun-on" type="checkbox"> Licht und Schatten zur Flugzeit</label>
+      <label>Start am <input class="sun-day" type="date"></label>
+      <label>um <output class="sun-time"></output></label>
+      <input class="sun-slide" type="range" min="0" max="1435" step="5" aria-label="Startzeit">
+      <p class="sun-text"></p>
+      <p>Die Uhr läuft beim Fliegen mit. Das Luftbild ist ein Foto mit eigenen Schatten, am klarsten siehst du die Sonne im Farbrelief.</p>
     </div>
     <div class="steer" hidden>
       <button type="button" data-key="up" aria-label="Steigen">▲</button>
@@ -157,7 +237,8 @@
       <button class="mode" type="button"></button>
       <button class="view" type="button"></button>
       <button class="style" type="button"></button>
-      <button class="info" type="button" aria-expanded="false">Wie genau?</button>
+      <button class="sun" type="button" aria-expanded="false">Sonne</button>
+      <button class="info" type="button" aria-expanded="false">Info</button>
     </div>
     <p class="loading">Gelände wird geladen …</p>
     <div class="credit">Gelände: <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md" target="_blank" rel="noopener">Terrain Tiles</a> ·
@@ -165,8 +246,8 @@
       Gipfel: © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>, <a href="https://overturemaps.org" target="_blank" rel="noopener">Overture Maps</a></div>`;
 
   // stops: [{lat, lng, name, ground}], legs und plan wie in app.js (plan ist null bei nur einem Punkt).
-  // speed und climb in m/s, wind: { from: Grad, speed: m/s }.
-  async function open({ stops, legs, plan, start, ratio, reserve, speed, climb, wind, store }) {
+  // when: Startzeit als Ortszeit "2027-07-01T13:00". speed und climb in m/s, wind: { from: Grad, speed: m/s }.
+  async function open({ stops, legs, plan, start, ratio, reserve, speed, climb, wind, store, when }) {
     await loadThree();
     const T = root.THREE;
     const box = document.createElement("div");
@@ -214,17 +295,140 @@
     const camera = new T.PerspectiveCamera(60, 1, 5, 400000);
     const sky = new T.Mesh(new T.SphereGeometry(200000, 24, 16), new T.ShaderMaterial({
       side: T.BackSide, depthWrite: false, depthTest: false, fog: false,
-      uniforms: { low: { value: haze }, high: { value: new T.Color(0x3f7fbf) }, up: { value: new T.Vector3(0, 1, 0) } },
+      uniforms: { low: { value: haze }, high: { value: new T.Color(0x3f7fbf) }, up: { value: new T.Vector3(0, 1, 0) },
+        toSun: { value: new T.Vector3(0, -1, 0) }, glow: { value: new T.Color(0, 0, 0) } },
       vertexShader: "varying vec3 dir; void main() { dir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
-      fragmentShader: `uniform vec3 low; uniform vec3 high; uniform vec3 up; varying vec3 dir;
+      fragmentShader: `uniform vec3 low; uniform vec3 high; uniform vec3 up; uniform vec3 toSun; uniform vec3 glow; varying vec3 dir;
         void main() {
-          gl_FragColor = vec4(mix(low, high, pow(clamp(dot(normalize(dir), up) * 1.3, 0.0, 1.0), 0.6)), 1.0);
+          vec3 d = normalize(dir);
+          vec3 color = mix(low, high, pow(clamp(dot(d, up) * 1.3, 0.0, 1.0), 0.6));
+          float c = dot(d, toSun); // Sonnenscheibe in echter Größe (0,53 Grad) mit Schein
+          color += glow * (0.35 * pow(max(c, 0.0), 60.0) + 0.6 * pow(max(c, 0.0), 1500.0) + 3.0 * smoothstep(0.999985, 0.999992, c));
+          gl_FragColor = vec4(min(color, 1.0), 1.0);
           #include <colorspace_fragment>
         }`,
     }));
     sky.renderOrder = -10;
     sky.frustumCulled = false;
     scene.add(sky);
+
+    // ---- Licht und Schatten ----
+    const empty = () => {
+      const t = new T.DataTexture(new Float32Array(RASTER * RASTER).fill(-1e5), RASTER, RASTER, T.RedFormat, T.FloatType);
+      t.minFilter = t.magFilter = T.NearestFilter;
+      t.needsUpdate = true;
+      return t;
+    };
+    const light = { // gemeinsame Werte aller Geländekacheln
+      near: { value: empty() }, wide: { value: empty() }, ready: { value: new T.Vector2() }, lit: { value: 0 },
+      sunColor: { value: new T.Vector3() }, skyColor: { value: new T.Vector3() },
+      haze: { value: haze }, density: { value: scene.fog.density },
+    };
+    const sun = {
+      on: store.get("flug-sonne") !== "aus",
+      start: lastStart && lastStart.from === when ? lastStart.ms : Sun.moment(when || ""),
+      altitude: 0, azimuth: 0, dir: new T.Vector3(0, 1, 0), dirty: true, shaded: false, drawn: 0,
+    };
+    if (Number.isNaN(sun.start)) sun.start = Sun.moment(`${Sun.local(Date.now()).slice(0, 10)}T13:00`);
+    // Ausschnitte für die Schatten: near 27 km breit mit 26 m Raster, wide 106 km mit 104 m (bei 47° Nord)
+    const views = {
+      near: { z: 12, key: "", x: 0, y: 0, h: null, shadow: null, done: null },
+      wide: { z: 10, key: "", x: 0, y: 0, h: null, shadow: null, done: null },
+    };
+    async function loadView(v, eye) {
+      const p = Geo.pixel(eye.lat, eye.lng, v.z), side = RASTER / 256;
+      const x = Math.round(p.x / 256 - side / 2), y = Math.round(p.y / 256 - side / 2), key = `${x}/${y}`;
+      if (v.key === key || v.loading) return;
+      v.loading = true;
+      const h = new Float32Array(RASTER * RASTER);
+      let gaps = false;
+      await Promise.all(Array.from({ length: side * side }, async (_, k) => {
+        const i = k % side, j = (k - i) / side;
+        const t = await demTile(v.z, x + i, y + j).catch(() => null);
+        if (!t) gaps = true;
+        for (let r = 0; r < 256; r++) {
+          const to = (j * 256 + r) * RASTER + i * 256;
+          if (t) h.set(t.h.subarray(r * 256, r * 256 + 256), to);
+          else h.fill(-1e4, to, to + 256);
+        }
+      }));
+      v.loading = false;
+      if (closed) return;
+      const lat = tileLat(y + side / 2, v.z);
+      Object.assign(v, { key, x, y, lat, h, done: null, cell: (2 * Math.PI * R * Math.cos(lat * RAD)) / 2 ** v.z / 256 });
+      if (gaps) setTimeout(() => (v.key = ""), 10000); // später noch einmal versuchen
+    }
+    // Schattengrenze an einem Punkt des Ausschnitts, in Pixeln der Zoomstufe von v gezählt
+    function edgeAt(v, px, py) {
+      if (!v.shown) return -1e5;
+      const i = Math.floor(px - v.shown.x * 256), j = Math.floor(py - v.shown.y * 256);
+      return i >= 0 && j >= 0 && i < RASTER && j < RASTER ? v.shadow[j * RASTER + i] : -1e5;
+    }
+    function castShadows(name) {
+      const v = views[name], big = views.wide, f = 2 ** (big.z - v.z);
+      const outside = v === big || !big.shadow ? null
+        : (i, j) => edgeAt(big, (v.x * 256 + i + 0.5) * f, (v.y * 256 + j + 0.5) * f);
+      const cast = Sun.shadow(v.h, RASTER, v.cell, sun, outside);
+      v.done = { altitude: sun.altitude, azimuth: sun.azimuth, view: v.key, big: big.done };
+      // Raster und Lage gehören zusammen, deshalb hier gemeinsam wechseln
+      v.shown = { x: v.x, y: v.y };
+      v.shadow = cast;
+      const t = light[name].value;
+      t.image.data.set(v.shadow);
+      t.needsUpdate = true;
+      light.ready.value[name === "near" ? "x" : "y"] = 1;
+      tiles.forEach(lightTile);
+    }
+    function lightTile(e) {
+      if (!e.mesh) return;
+      const u = e.mesh.material.uniforms, [z, x, y] = e.at;
+      u.toSun.value.set(sun.dir.dot(e.axes.east), sun.dir.dot(e.axes.north), sun.dir.dot(e.axes.up));
+      for (const [name, v] of Object.entries(views)) {
+        if (!v.shown) continue;
+        const side = RASTER / 256, f = 2 ** (v.z - z);
+        u[`${name}At`].value.set((x * f - v.shown.x) / side, (y * f - v.shown.y) / side, f / side);
+      }
+    }
+    const colors = {
+      haze: [new T.Color(0x141c29), new T.Color(0xbfd3e3), new T.Color(0xe3c3a4)],
+      high: [new T.Color(0x070d18), new T.Color(0x3f7fbf), new T.Color(0x3a679c)],
+    };
+    function updateSun(eye, now) {
+      light.lit.value = sun.on ? 1 : 0;
+      const was = { altitude: sun.altitude, azimuth: sun.azimuth };
+      Object.assign(sun, Sun.position(sun.start + state.clock * 1000, state.lat, state.lng));
+      const ax = axes(state.lat, state.lng), a = sun.altitude * RAD, b = sun.azimuth * RAD;
+      sun.dir.set(0, 0, 0).addScaledVector(ax.east, Math.sin(b) * Math.cos(a))
+        .addScaledVector(ax.north, Math.cos(b) * Math.cos(a)).addScaledVector(ax.up, Math.sin(a));
+      const d = sun.on ? daylight(sun.altitude) : daylight(60);
+      if (!sun.on) d.warm = 0;
+      light.sunColor.value.fromArray(d.sun);
+      light.skyColor.value.fromArray(d.sky);
+      const sky3 = sky.material.uniforms;
+      haze.copy(colors.haze[0]).lerp(colors.haze[1], d.day).lerp(colors.haze[2], d.warm * 0.7);
+      scene.fog.color.copy(haze);
+      sky3.high.value.copy(colors.high[0]).lerp(colors.high[1], d.day).lerp(colors.high[2], d.warm * 0.6);
+      sky3.toSun.value.copy(sun.dir);
+      const shine = sun.on ? ease(-0.8, 0.5, sun.altitude) : 0;
+      sky3.glow.value.setRGB(shine, shine * mix(0.95, 0.72, d.warm), shine * mix(0.82, 0.42, d.warm));
+      if (Math.hypot(was.altitude - sun.altitude, was.azimuth - sun.azimuth) > 1e-4) tiles.forEach(lightTile);
+      if (!sun.on) return;
+      loadView(views.wide, eye);
+      loadView(views.near, eye);
+      // Schatten erneuern, wenn die Sonne weitergewandert ist, höchstens ein Raster je Durchgang
+      const old = (v) => !v.done || v.done.view !== v.key ||
+        Math.hypot(v.done.altitude - sun.altitude, (v.done.azimuth - sun.azimuth) * Math.cos(a)) > 0.25;
+      const due = (v, name) => {
+        if (!v.h || !(old(v) || (v === views.near && v.done.big !== views.wide.done))) return false;
+        if (!sun.dirty && v.done && v.done.view === v.key && now - v.done.time < 900) return false;
+        castShadows(name);
+        v.done.time = now;
+        return true;
+      };
+      if (!due(views.wide, "wide")) { if (!due(views.near, "near")) sun.dirty = false; }
+      const p = Geo.pixel(state.lat, state.lng, views.near.z), v = views.near;
+      sun.shaded = !!v.shadow && v.done?.view === v.key && state.h < edgeAt(v, p.x, p.y);
+    }
 
     // ---- Geländekacheln ----
     const ground = new T.Group();
@@ -258,7 +462,7 @@
       const relief = () => {
         if (!t.relief) {
           t.relief = canvas(256);
-          reliefShade(t.relief.getContext("2d"), t.h, t.z, tileLat(t.y + 0.5, t.z));
+          reliefShade(t.relief.getContext("2d"), t.h, t.z, tileLat(t.y + 0.5, t.z), true);
         }
         const w = 256 / s;
         ctx.drawImage(t.relief, (x % s) * w, (y % s) * w, w, w, 0, 0, 512, 512);
@@ -267,7 +471,7 @@
       const covered = so < ORTHO_BOX[2] && n > ORTHO_BOX[0] && w < ORTHO_BOX[3] && e > ORTHO_BOX[1];
       if (style !== "foto" || !covered) {
         relief();
-        return c;
+        return { c, photo: null };
       }
       const parts = await Promise.all([0, 1, 2, 3].map((k) =>
         image(`${ORTHO}/${z + 1}/${y * 2 + (k >> 1)}/${x * 2 + (k & 1)}.jpeg`).catch(() => null)));
@@ -284,27 +488,58 @@
         relief();
         ctx.drawImage(photo, 0, 0);
       }
-      return c;
+      return { c, photo: holes ? d : true };
+    }
+
+    // Neigung des Geländes je Bildpunkt (Ost und Nord in Rot und Grün). Blau: 255, wo das Relief zu sehen ist.
+    function slopes(x, y, t, s, width, photo) {
+      const n = s === 1 ? 256 : Math.max(64, 256 / s), px = 256 / s / n, metres = (width / n) * 2;
+      const h = new Float32Array(n * n), d = new Uint8Array(n * n * 4);
+      for (let j = 0; j < n; j++)
+        for (let i = 0; i < n; i++)
+          h[j * n + i] = sample(t.h, (x % s) * (256 / s) + (i + 0.5) * px - 0.5, (y % s) * (256 / s) + (j + 0.5) * px - 0.5);
+      const k = 512 / n;
+      for (let j = 0; j < n; j++) {
+        const a = Math.max(0, j - 1), b = Math.min(n - 1, j + 1);
+        for (let i = 0; i < n; i++) {
+          const l = Math.max(0, i - 1), r = Math.min(n - 1, i + 1);
+          const east = (h[j * n + l] - h[j * n + r]) / (metres * (r - l) / 2);
+          const north = (h[b * n + i] - h[a * n + i]) / (metres * (b - a) / 2);
+          const f = 127.5 / Math.sqrt(1 + east * east + north * north), q = (j * n + i) * 4;
+          d[q] = 127.5 + east * f;
+          d[q + 1] = 127.5 + north * f;
+          d[q + 2] = photo === null || (photo !== true && photo[(j * k * 512 + i * k) * 4 + 3] === 0) ? 255 : 0;
+          d[q + 3] = 255;
+        }
+      }
+      const map = new T.DataTexture(d, n, n);
+      map.magFilter = T.LinearFilter;
+      map.minFilter = T.LinearMipmapLinearFilter;
+      map.generateMipmaps = true;
+      map.needsUpdate = true;
+      return map;
     }
 
     function geometry(z, x, y, t, s, b) {
-      const n = SEG + 1, pos = new Float32Array((n * n + 4 * n) * 3), uv = new Float32Array((n * n + 4 * n) * 2);
+      const n = SEG + 1, pos = new Float32Array((n * n + 4 * n) * 3), ground = new Float32Array(n * n + 4 * n), uv = new Float32Array((n * n + 4 * n) * 2);
       const v = new T.Vector3(), mid = b.sphere.center;
       const drop = Math.max(40, (b.width / SEG) * 1.5);
-      const set = (i, lat, lng, h, u, w) => {
-        place(lat, lng, h, v);
+      const set = (i, lat, lng, h, down, u, w) => {
+        ground[i] = h;
+        place(lat, lng, h - down, v);
         pos[i * 3] = v.x - mid.x; pos[i * 3 + 1] = v.y - mid.y; pos[i * 3 + 2] = v.z - mid.z;
         uv[i * 2] = u; uv[i * 2 + 1] = 1 - w;
       };
       const at = (i, j) => sample(t.h, ((x % s + i / SEG) * 256) / s - 0.5, ((y % s + j / SEG) * 256) / s - 0.5);
       const spot = (i, j, k, down) =>
-        set(k, tileLat(y + j / SEG, z), tileLng(x + i / SEG, z), at(i, j) - down, i / SEG, j / SEG);
+        set(k, tileLat(y + j / SEG, z), tileLng(x + i / SEG, z), at(i, j), down, i / SEG, j / SEG);
       for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) spot(i, j, j * n + i, 0);
       indices.edges.forEach((edge, e) => {
         for (let k = 0; k < n; k++) spot(edge(k) % n, Math.floor(edge(k) / n), n * n + e * n + k, drop);
       });
       const g = new T.BufferGeometry();
       g.setAttribute("position", new T.BufferAttribute(pos, 3));
+      g.setAttribute("ground", new T.BufferAttribute(ground, 1));
       g.setAttribute("uv", new T.BufferAttribute(uv, 2));
       g.setIndex(indices.attr);
       return g;
@@ -313,25 +548,35 @@
     async function build(z, x, y, entry, gen) {
       const s = 2 ** Math.max(0, z - DEM_Z);
       const t = await demTile(Math.min(z, DEM_Z), Math.floor(x / s), Math.floor(y / s));
-      const c = await texture(z, x, y, t, s);
+      const { c, photo } = await texture(z, x, y, t, s);
       if (closed || gen !== generation) return;
       const b = tileBounds(z, x, y);
       const map = new T.CanvasTexture(c);
       map.colorSpace = T.SRGBColorSpace;
       map.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
-      const mesh = new T.Mesh(geometry(z, x, y, t, s, b), new T.MeshBasicMaterial({ map, side: T.DoubleSide }));
+      const mesh = new T.Mesh(geometry(z, x, y, t, s, b), new T.ShaderMaterial({
+        side: T.DoubleSide, vertexShader: TERRAIN_VERTEX, fragmentShader: TERRAIN_FRAGMENT,
+        uniforms: {
+          ...light, map: { value: map }, slope: { value: slopes(x, y, t, s, b.width, photo) },
+          toSun: { value: new T.Vector3() }, nearAt: { value: new T.Vector3() }, wideAt: { value: new T.Vector3() },
+        },
+      }));
+      entry.axes = axes(b.lat, b.lng);
+      entry.at = [z, x, y];
       mesh.position.copy(b.sphere.center);
       mesh.frustumCulled = false;
       mesh.visible = false;
       ground.add(mesh);
       entry.mesh = mesh;
+      lightTile(entry);
     }
 
     function dispose(entry) {
       if (!entry.mesh) return;
       ground.remove(entry.mesh);
       entry.mesh.geometry.dispose();
-      entry.mesh.material.map.dispose();
+      entry.mesh.material.uniforms.map.value.dispose();
+      entry.mesh.material.uniforms.slope.value.dispose();
       entry.mesh.material.dispose();
     }
 
@@ -656,7 +901,7 @@
     let closed = false;
     const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
     const state = {
-      t: 0, playing: false, free: !flight, chase: false, rate: 10,
+      t: 0, clock: 0, playing: false, free: !flight, chase: false, rate: 10,
       lat: stops[0].lat, lng: stops[0].lng, h: start,
       heading: flight ? bearing(stops[0], stops[Math.min(1, stops.length - 1)]) : 0, yaw: 0, pitch: 0, bank: 0, flown: 0, landed: false,
     };
@@ -705,10 +950,48 @@
       tiles.clear();
       label();
     };
-    $(".info").onclick = () => {
-      $(".about").hidden = !$(".about").hidden;
-      $(".info").setAttribute("aria-expanded", String(!$(".about").hidden));
+    const panels = { ".info": ".about", ".sun": ".sunbox" };
+    for (const button in panels) {
+      $(button).onclick = () => { // immer nur ein Feld offen
+        const show = $(panels[button]).hidden;
+        for (const b in panels) {
+          $(panels[b]).hidden = !(b === button && show);
+          $(b).setAttribute("aria-expanded", String(b === button && show));
+        }
+        placePanels();
+      };
+    }
+    function placePanels() { // über der Leiste, die je nach Breite ein- oder mehrzeilig ist
+      $(".sunbox").style.bottom = `${box.clientHeight - $(".bar").offsetTop + 8}px`;
+    }
+    function showSun() {
+      const at = Sun.local(sun.start), day = Sun.times(sun.start, stops[0].lat, stops[0].lng);
+      $(".sun-on").checked = sun.on;
+      $(".sun-day").value = at.slice(0, 10);
+      $(".sun-time").textContent = `${at.slice(11)} Uhr`;
+      $(".sun-slide").value = Number(at.slice(11, 13)) * 60 + Number(at.slice(14));
+      $(".sun-text").textContent = `An diesem Tag geht die Sonne am Start um ${Sun.local(day.rise).slice(11)} Uhr auf ` +
+        `und um ${Sun.local(day.set).slice(11)} Uhr unter, ohne Berge am Horizont gerechnet.`;
+    }
+    function setStart(text) {
+      const ms = Sun.moment(text);
+      if (Number.isNaN(ms)) return;
+      sun.start = ms;
+      sun.dirty = true;
+      lastStart = { from: when, ms };
+      showSun();
+    }
+    $(".sun-on").onchange = (e) => {
+      sun.on = e.target.checked;
+      sun.dirty = true;
+      store.set("flug-sonne", sun.on ? "an" : "aus");
     };
+    $(".sun-day").onchange = (e) => e.target.value && setStart(`${e.target.value}T${Sun.local(sun.start).slice(11)}`);
+    $(".sun-slide").oninput = (e) => {
+      const m = Number(e.target.value), two = (v) => String(v).padStart(2, "0");
+      setStart(`${Sun.local(sun.start).slice(0, 10)}T${two(Math.floor(m / 60))}:${two(m % 60)}`);
+    };
+    showSun();
     $(".close").onclick = close;
     for (const b of box.querySelectorAll("[data-key]")) {
       b.onpointerdown = (e) => { b.setPointerCapture(e.pointerId); keys[b.dataset.key] = true; };
@@ -785,6 +1068,7 @@
       names.width = w * ratio;
       names.height = h * ratio;
       names.getContext("2d").setTransform(ratio, 0, 0, ratio, 0, 0);
+      placePanels();
     }
     addEventListener("resize", resize);
 
@@ -797,6 +1081,8 @@
       removeEventListener("blur", release);
       removeEventListener("resize", resize);
       tiles.forEach(dispose);
+      light.near.value.dispose();
+      light.wide.value.dispose();
       extras.forEach((o) => o.dispose());
       sky.geometry.dispose();
       sky.material.dispose();
@@ -812,7 +1098,7 @@
     function move(dt) {
       const run = state.playing ? dt * state.rate : 0;
       if (!state.free) {
-        state.t = Math.min(flight.time, state.t + run);
+        state.clock = state.t = Math.min(flight.time, state.t + run);
         const f = Geo.flightAt(flight, state.t), pos = onRoute(f.leg, f.d);
         Object.assign(state, { lat: pos.lat, lng: pos.lng, h: f.h, flown: f.d, leg: f.leg, kind: f.kind, bank: 0 });
         const turnTo = bearing(stops[f.leg], stops[f.leg + 1]) - state.heading;
@@ -823,6 +1109,7 @@
       const steer = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
       state.bank += (steer * 0.5 - state.bank) * (1 - Math.exp(-dt * 4));
       if (!run) return;
+      state.clock += run;
       state.heading += state.bank * 0.9 * dt; // bewusst nicht mit dem Zeitraffer, sonst ist es nicht lenkbar
       // Der Schirm fliegt geradeaus durch die Luft, der Wind versetzt ihn.
       const from = wind.from * RAD;
@@ -894,7 +1181,11 @@
       row("Höhe", `${num(state.h)} m`, "big");
       row("Über Grund", over === null ? "…" : `${num(Math.max(0, over))} m`, over !== null && over < reserve ? "big low" : "big");
       const points = ["N", "NO", "O", "SO", "S", "SW", "W", "NW"];
-      row("Blick", points[mod(Math.round((state.heading + state.yaw) / (Math.PI / 4)), 8)]);
+      const compass = (a) => points[mod(Math.round(a / (Math.PI / 4)), 8)];
+      row("Blick", compass(state.heading + state.yaw));
+      row("Uhrzeit", sun.on ? Sun.local(sun.start + state.clock * 1000).slice(11) : null);
+      row("Sonne", !sun.on ? null : sun.altitude < -0.3 ? "untergegangen"
+        : `${compass(sun.azimuth * RAD)}, ${num(Math.max(0, sun.altitude))}° hoch${sun.shaded ? ", verdeckt" : ""}`);
       if (flight) {
         const next = state.free ? null : stops[state.leg + 1];
         const min = Math.floor(state.t / 60);
@@ -924,6 +1215,7 @@
         slow = now;
         state.drawn = updateTiles(eye);
         state.pending = pending;
+        updateSun(eye, now);
         loadSummits(eye);
         chooseNames(eye, w, h, ctx);
         showHud();
@@ -947,7 +1239,7 @@
     resize();
     label();
     gl.focus();
-    root.Flight3D.current = { state, summits, tiles, heightAt, renderer, camera, close };
+    root.Flight3D.current = { state, sun, views, light, summits, tiles, heightAt, renderer, camera, close };
     loop = requestAnimationFrame(tick);
   }
 
