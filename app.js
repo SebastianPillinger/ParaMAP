@@ -437,7 +437,8 @@ async function planRoute(run, g) {
     const { leg, k, h, t } = plan.stuck, wind = legs[leg].wind(k, h, t);
     return fail(`Auf dem Abschnitt ${leg + 1} → ${leg + 2} kommst du bei ${km(legs[leg].track[k].d)} nicht voran: ` +
       `In ${num(h)} m weht es mit ${windText(wind)}.` +
-      (h > legs[leg].target + 1500 ? " So hoch müsstest du dort sein, um ohne Steigen anzukommen: Setz Zwischenpunkte, wo du Thermik erwartest." : ""));
+      (h > legs[leg].target + 1500 ? " So hoch müsstest du dort sein, um ohne Steigen anzukommen: Setz Zwischenpunkte, wo du Thermik erwartest." : "") +
+      " Oder nimm eine andere Abflugzeit oder „ohne Wind rechnen“.");
   }
   const missing = plan.nonstop - start;
   const arrival = plan.arrival - height(points[points.length - 1]);
