@@ -501,7 +501,7 @@ function planRow(leg, i, way, start, plan) {
   const climb = leg.depart - (i === 0 ? start : plan.legs[i - 1].arrive);
   tr.append(
     cell(`${i + 1} → ${i + 2}`, `${km(leg.dist)}, ab ${clock(departure() + glide.t0 * 1000)} Uhr`,
-      wind.speed > 0 && `Wind im Mittel ${windText(wind)}`,
+      wind.speed > 0 && `Wind Ø ${windText(wind)}`,
       wind.speed > 0 && `${num(leg.speed * 3.6)} km/h, Gleitzahl ${num(leg.ratio, 1)} über Grund`,
       leg.obstacle > 0 && leg.obstacle < leg.dist && `Gelände bei ${km(leg.obstacle)} zählt`),
     cell(`${num(leg.depart)} m`, `${num(leg.depart - track[0].ground)} m ü. Grund`,
