@@ -233,7 +233,7 @@ $("fly").onclick = async () => {
   };
   $("fly").disabled = true;
   try {
-    await Flight3D.open({ ...route, stops, store });
+    await Flight3D.open({ ...route, stops, store, when: $("when").value });
     showError("");
   } catch (e) {
     showError(e.message);
