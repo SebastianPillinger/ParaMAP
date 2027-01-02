@@ -13,6 +13,11 @@
 #flight .note { margin: 8px 0 0; font-size: 13px; color: #ffdf9e; }
 #flight .note:empty { display: none; }
 #flight .close { position: absolute; right: 12px; top: 12px; }
+#flight .styles { position: absolute; right: 190px; top: 12px; display: flex; }
+#flight .styles button { background: #14202bd0; }
+#flight .styles button:first-child { border-radius: 6px 0 0 6px; }
+#flight .styles button:last-child { border-radius: 0 6px 6px 0; border-left: 0; }
+#flight .styles [aria-pressed="true"] { background: #f4f6f8; color: #14202b; font-weight: 600; }
 #flight .bar { position: absolute; left: 12px; right: 12px; bottom: 26px; padding: 8px 12px; border-radius: 8px; background: #14202bd0;
   display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 #flight .bar input[type="range"] { flex: 1 1 200px; min-width: 120px; accent-color: #57c98a; }
@@ -40,6 +45,9 @@
 @media (max-width: 700px) {
   #flight .hud { padding: 7px 10px; font-size: 13px; max-width: 225px; }
   #flight .hud .big { font-size: 17px; }
+  #flight .styles { right: 12px; top: 56px; }
+  #flight .styles button { padding: 4px 8px; font-size: 13px; }
+  #flight .about { top: 100px; }
   #flight .bar { bottom: 42px; gap: 6px; padding: 6px 8px; }
   #flight .bar button, #flight .bar select { padding: 4px 8px; font-size: 13px; }
   #flight .bar input[type="range"] { flex-basis: 100%; }

@@ -211,7 +211,7 @@
       <p><b>Gröber im Ausland und direkt an der Grenze:</b> Dort sind Gipfel im Gelände typisch 35 m zu niedrig, manche über 85 m. Plan dort mehr Reserve ein. Die Zahl am Gipfelnamen ist die Höhe aus OpenStreetMap.</p>
       <p><b>Sonne:</b> Der Stand stimmt auf wenige Hundertstel Grad. Bergschatten sind bis rund 13 km um dich mit 26 m Raster gerechnet, bis rund 50 km gröber, weiter weg gar nicht. Die Farben des Lichts sind nachempfunden. Die Schatten, die schon im Luftbild sind, bleiben sichtbar.</p>
       <p><b>Was fehlt:</b> Thermik, Auf- und Abwinde, Wolken, Schnee, Lufträume, Seilbahnen, Leitungen, Bäume und Häuser. Geflogen wird mit Gleitzahl, Geschwindigkeit und Wind aus der Planung. Reicht die Höhe nicht, steigst du am Punkt mit dem dort eingestellten Steigwert. Ob es dort wirklich trägt, weiß die Ansicht nicht.</p>
-      <p><b>Bedienung:</b> Ziehen zum Umschauen, Mausrad oder zwei Finger zum Zoomen, Doppelklick schaut wieder nach vorn. Leertaste hält an. Beim Selbstfliegen lenkst du mit den Pfeiltasten, ↑ steigt, ↓ sinkt schneller.</p>
+      <p><b>Bedienung:</b> Ziehen zum Umschauen, Mausrad oder zwei Finger zum Zoomen, Doppelklick schaut wieder nach vorn. Leertaste hält an, L wechselt zwischen Luftbild und Farbrelief. Beim Selbstfliegen lenkst du mit den Pfeiltasten, ↑ steigt, ↓ sinkt schneller.</p>
       <p>Nur zum Anschauen und Planen, nicht zum Navigieren.</p>
     </div>
     <div class="sunbox" hidden>
@@ -221,6 +221,10 @@
       <input class="sun-slide" type="range" min="0" max="1435" step="5" aria-label="Startzeit">
       <p class="sun-text"></p>
       <p>Die Uhr läuft beim Fliegen mit. Das Luftbild ist ein Foto mit eigenen Schatten, am klarsten siehst du die Sonne im Farbrelief.</p>
+    </div>
+    <div class="styles" role="group" aria-label="Darstellung des Geländes">
+      <button type="button" data-style="foto" title="Taste L wechselt">Luftbild</button>
+      <button type="button" data-style="relief" title="Taste L wechselt">Farbrelief</button>
     </div>
     <div class="steer" hidden>
       <button type="button" data-key="up" aria-label="Steigen">▲</button>
@@ -236,7 +240,6 @@
       </select>
       <button class="mode" type="button"></button>
       <button class="view" type="button"></button>
-      <button class="style" type="button"></button>
       <button class="sun" type="button" aria-expanded="false">Sonne</button>
       <button class="info" type="button" aria-expanded="false">Info</button>
     </div>
@@ -566,6 +569,8 @@
       mesh.position.copy(b.sphere.center);
       mesh.frustumCulled = false;
       mesh.visible = false;
+      mesh.visible = entry.mesh?.visible ?? false;
+      dispose(entry); // die Kachel in der vorigen Darstellung
       ground.add(mesh);
       entry.mesh = mesh;
       lightTile(entry);
@@ -633,7 +638,8 @@
         running++;
         e.state = "loading";
         const gen = generation;
-        build(z, x, y, e, gen).then(() => (e.state = "done"), () => {
+        build(z, x, y, e, gen).then(() => gen === generation && (e.state = "done"), () => {
+          if (gen !== generation) return;
           e.state = "failed";
           setTimeout(() => (e.state = "new"), 5000); // später noch einmal versuchen
         }).finally(() => running--);
@@ -820,7 +826,7 @@
       }
       // Platz suchen: bis zu vier Höhenstufen über dem Gipfel, ohne Überschneidung
       const boxes = pins.map((p) => p.box).filter(Boolean);
-      for (const sel of [".hud", ".bar", ".close"]) { // nichts hinter den Anzeigen
+      for (const sel of [".hud", ".bar", ".close", ".styles"]) { // nichts hinter den Anzeigen
         const q = $(sel);
         boxes.push([q.offsetLeft, q.offsetTop, q.offsetLeft + q.offsetWidth, q.offsetTop + q.offsetHeight]);
       }
@@ -916,7 +922,7 @@
       $(".mode").hidden = !flight;
       $(".mode").textContent = state.free ? "Zurück zur Strecke" : "Selbst fliegen";
       $(".view").textContent = state.chase ? "Pilotensicht" : "Von hinten";
-      $(".style").textContent = style === "foto" ? "Farbrelief" : "Luftbild";
+      for (const b of box.querySelectorAll("[data-style]")) b.setAttribute("aria-pressed", String(b.dataset.style === style));
       $(".steer").hidden = !state.free;
     }
     function play(on) {
@@ -942,14 +948,16 @@
       label();
     };
     $(".view").onclick = () => { state.chase = !state.chase; label(); };
-    $(".style").onclick = () => {
-      style = style === "foto" ? "relief" : "foto";
+    function setStyle(next) {
+      if (next === style) return;
+      style = next;
       store.set("flug-bild", style);
       generation++;
-      tiles.forEach(dispose);
-      tiles.clear();
+      // Die alten Kacheln bleiben stehen, bis die neuen fertig sind. So gibt es beim Umschalten keine Lücken.
+      tiles.forEach((e) => (e.state = "new"));
       label();
-    };
+    }
+    for (const b of box.querySelectorAll("[data-style]")) b.onclick = () => setStyle(b.dataset.style);
     const panels = { ".info": ".about", ".sun": ".sunbox" };
     for (const button in panels) {
       $(button).onclick = () => { // immer nur ein Feld offen
@@ -1006,6 +1014,8 @@
       if (arrows[e.key] && state.free && !inField) {
         keys[arrows[e.key]] = down;
         e.preventDefault();
+      } else if (down && !e.repeat && !inField && e.key.toLowerCase() === "l" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        setStyle(style === "foto" ? "relief" : "foto");
       } else if (down && e.key === " " && !e.target.matches?.("button, select")) {
         if (!e.repeat) play(!state.playing);
         e.preventDefault();
@@ -1197,6 +1207,7 @@
       const notes = [];
       if (state.landed) notes.push("Gelandet. Mit „Weiter“ geht es 100 m höher weiter.");
       else if (!state.free && state.kind === "climb") notes.push("Hier fehlt Höhe: Du steigst mit angenommenen " + num(climb, 1) + " m/s.");
+      if (!austrian && style === "foto") notes.push("Das Luftbild gibt es nur für Österreich, hier siehst du das Farbrelief.");
       if (!austrian) notes.push("Gelände im Ausland gröber: Gipfel sind hier oft 35 m zu niedrig, manche über 85 m.");
       const text = notes.join(" ");
       if ($(".note").textContent !== text) $(".note").textContent = text;

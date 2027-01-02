@@ -27,6 +27,7 @@ Oder das Repository herunterladen und `index.html` im Browser öffnen. Es brauch
 Der grüne Knopf öffnet die geplante Strecke als Flug in 3D, mit echtem Gelände im Maßstab 1:1, Erdkrümmung und den Namen der Gipfel, die von dort wirklich zu sehen sind. Mit nur einem Punkt startest du dort zum freien Flug.
 
 - **Ziehen** schaut sich um, **Mausrad** zoomt, **Doppelklick** schaut wieder nach vorn, **Leertaste** hält an.
+- Oben rechts (oder mit der Taste **L**) wechselst du mitten im Flug zwischen Luftbild und Farbrelief.
 - „Selbst fliegen“ löst dich von der Strecke: lenken mit ← und →, ↑ steigt, ↓ sinkt schneller.
 - Geflogen wird mit Gleitzahl, Geschwindigkeit und Wind aus der Planung. Wo die Höhe für den nächsten Abschnitt fehlt, steigst du am Punkt mit dem eingestellten Steigwert (Vorgabe 2 m/s).
 - **Sonne:** Licht und Bergschatten passen zu Tag und Uhrzeit des Flugs und wandern beim Fliegen mit. Die Startzeit kommt aus „Vorhersage für“ in der Planung und lässt sich im 3D-Flug ändern. Der Sonnenstand stimmt auf wenige Hundertstel Grad mit dem NREL-Algorithmus überein. Schatten sind bis rund 13 km ums Auge mit 26 m Raster gerechnet, bis rund 50 km mit 104 m.
