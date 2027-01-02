@@ -2,149 +2,228 @@
 <html lang="de">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Gleitwinkel-Karte – ParaMAP</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0c2f4a">
+<title>Karte – ParaMAP</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
-<link rel="stylesheet" href="style.css">
-<link rel="stylesheet" href="flight3d.css">
+<!-- ?v= bei jeder Änderung erhöhen, sonst mischt der Browser nach dem Veröffentlichen alte und neue Dateien. -->
+<link rel="stylesheet" href="farben.css?v=10">
+<link rel="stylesheet" href="style.css?v=10">
+<link rel="stylesheet" href="flight3d.css?v=10">
 </head>
-<body>
+<body data-sheet="peek">
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-route" viewBox="0 0 24 24"><path d="M7.2 16.6 11 8.5M13.6 8l3.3 5.2"/><circle cx="6" cy="19" r="2.6"/><circle cx="12" cy="5.8" r="2.6"/><circle cx="18.2" cy="15.6" r="2.6"/></symbol>
+  <symbol id="i-wing" viewBox="0 0 24 24"><path d="M2.5 11.5C4.5 2.5 19.5 2.5 21.5 11.5 17.5 7.6 6.5 7.6 2.5 11.500ZM3.5 11.5 12 19l8.5-7.500M9 8.8 12 19l3-10.2"/><circle cx="12" cy="20" r="1.3"/></symbol>
+  <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5 9-5ZM3 12.500l9 5 9-5M3 17l9 5 9-5"/></symbol>
+  <symbol id="i-save" viewBox="0 0 24 24"><path d="M12 15V3.500M7.5 8 12 3.5 16.5 8M5 12.500V19a1.5 1.5 0 0 0 1.5 1.500h11A1.5 1.5 0 0 0 19 19v-6.5"/></symbol>
+  <symbol id="i-undo" viewBox="0 0 24 24"><path d="M8.5 5 4 9.5 8.5 14M4.5 9.500H14a5.5 5.5 0 0 1 0 11h-3.5"/></symbol>
+  <symbol id="i-fit" viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5M8.5 15.500l7-7"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M7.5 4.500v15l12-7.500z" fill="currentColor"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+</svg>
+
 <main>
   <div id="map"></div>
+  <a id="home" class="brand" href="index.html" title="Zur Startseite"><img src="icon.svg" width="24" height="24" alt="">Para<span>MAP</span></a>
+  <div id="map-tools" class="leaflet-bar">
+    <button id="undo" type="button" disabled title="Letzten Punkt löschen" aria-label="Letzten Punkt löschen"><svg class="icon"><use href="#i-undo"/></svg></button>
+    <button id="fit" type="button" disabled title="Ganze Strecke zeigen" aria-label="Ganze Strecke zeigen"><svg class="icon"><use href="#i-fit"/></svg></button>
+  </div>
+  <div id="alert"><p id="error" role="alert" hidden></p><button id="error-close" type="button" aria-label="Meldung schließen">✕</button></div>
+  <div id="toast" role="status" hidden></div>
   <figure id="profile-box" hidden>
     <svg id="profile" role="img" aria-label="Höhenprofil mit nötigem Flugweg"></svg>
-    <figcaption><span class="key ground"></span>Gelände <span class="key need"></span>Nötiger Flugweg mit Reserve
-      <span class="key wing"></span>Dein Gleitweg ab Start
-      <span id="key-air" hidden><span class="key air"></span>Luftraum</span></figcaption>
+    <figcaption><span><i class="key need"></i>Nötiger Flugweg mit Reserve</span>
+      <span><i class="key wing"></i>Dein Gleitweg ab Start</span>
+      <span><i class="key ground"></i>Gelände</span>
+      <span id="key-air" hidden><i class="key air"></i>Luftraum</span></figcaption>
   </figure>
 </main>
-<aside id="panel">
-  <nav class="site-links"><a href="index.html">ParaMAP Startseite</a></nav>
-  <h1>Gleitwinkel-Karte</h1>
-  <p id="hint">Klick auf die Karte, um den Startpunkt zu setzen. Jeder weitere Klick verlängert die Linie.</p>
-  <p id="insert-hint" hidden>Zwischenpunkt: Klick auf die Linie oder zieh das Plus an die gewünschte Stelle.</p>
-  <p id="error" role="alert" hidden></p>
-  <section id="result" hidden>
-    <dl id="total"></dl>
-    <p id="verdict"></p>
-    <table id="plan">
-      <thead><tr><th>Abschnitt</th><th>Abflug mind.</th><th>Ankunft</th></tr></thead>
-      <tbody></tbody>
-    </table>
-    <ul id="hits" aria-label="Lufträume auf der Strecke"></ul>
-  </section>
-  <button id="fly" type="button" disabled>Strecke in 3D abfliegen</button>
-  <button id="wind-map" type="button">Wind auf der Karte zeigen</button>
-  <label>Gleitzahl deines Schirms
-    <input id="ratio" type="number" min="1" max="20" step="0.1" value="8"></label>
-  <label>Reserve über Gelände (m)
-    <input id="reserve" type="number" min="0" max="2000" step="10" value="100"></label>
-  <label>Abflug am <input id="when" type="datetime-local" step="300"></label>
-  <label>Wind <select id="wind-mode">
-    <option value="forecast">laut Vorhersage</option>
-    <option value="own">selbst eintragen</option>
-    <option value="none">ohne Wind rechnen</option>
-  </select></label>
-  <p id="forecast-text" class="small" role="status"></p>
-  <div id="own-wind" hidden>
-    <label>Wind aus (Grad) <input id="wind-from" type="number" min="0" max="360" step="5" value="270"></label>
-    <label>Windstärke (km/h) <input id="wind-speed" type="number" min="0" max="100" step="1" value="0"></label>
+
+<aside id="panel" aria-label="Planung">
+  <header id="head">
+    <a class="brand" href="index.html" title="Zur Startseite"><img src="icon.svg" width="30" height="30" alt="">Para<span>MAP</span></a>
+  </header>
+  <div id="sheet-head">
+    <button id="grip" type="button" aria-expanded="false" aria-controls="panes">
+      <span id="sum-main"></span><span id="sum-sub"></span>
+      <svg class="icon" aria-hidden="true"><use href="#i-down"/></svg></button>
+    <button id="fly-quick" type="button" hidden><svg class="icon"><use href="#i-play"/></svg>3D</button>
   </div>
-  <details>
-    <summary>Tempo und Steigen</summary>
-    <label>Fluggeschwindigkeit (km/h) <input id="speed" type="number" min="20" max="80" step="1" value="38"></label>
-    <label>Steigen in der Thermik (m/s) <input id="climb" type="number" min="0.1" max="10" step="0.1" value="2"></label>
-  </details>
-  <details>
-    <summary>Dreieck und Zylinder</summary>
-    <div class="buttons">
-      <button id="close-route" type="button" disabled>Zurück zum Start</button>
-      <button id="reverse" type="button" disabled>Strecke umkehren</button>
-    </div>
-    <label>FAI-Bereiche zeigen <input id="fai" type="checkbox"></label>
-    <p class="small">Setzt du den dritten Wendepunkt in einen grünen Bereich, wird es ein FAI-Dreieck.</p>
-    <label>Wendepunkte als Zylinder <input id="cylinders" type="checkbox"></label>
-    <p class="small">Den Radius stellst du unten bei jedem Punkt ein. Die gestrichelte Linie ist der kürzeste Weg. Höhen werden weiter entlang der Linie durch die Mittelpunkte gerechnet.</p>
-  </details>
-  <details>
-    <summary>Start- und Landeplätze<span id="sites-short"></span></summary>
-    <button id="sites-load" type="button">Für diesen Kartenausschnitt laden</button>
-    <p id="sites-text" class="small" role="status"></p>
-    <p class="small"><b class="site start">S</b> Startplatz, <b class="site land">L</b> Landeplatz. Antippen zeigt Windrichtung und Hinweise. Eingetragen von Freiwilligen in
-      <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>, also unvollständig: Ob du dort starten oder landen darfst, klär vor Ort.</p>
-  </details>
-  <details id="air">
-    <summary>Lufträume<span id="air-short"></span></summary>
-    <p id="air-text" class="small" role="status"></p>
-    <div class="buttons">
-      <button id="air-load" type="button">Luftraumdatei laden</button>
-      <button id="air-clear" type="button" hidden>Entfernen</button>
-    </div>
-    <p class="small">Die Datei für Österreich gibt es gratis bei
-      <a href="https://www.austrocontrol.at/piloten/vor_dem_flug/aim_produkte/luftraumstruktur" target="_blank" rel="noopener">Austro Control</a> (Format OpenAir).
-      Sie bleibt in deinem Browser. NOTAMs und kurzfristige Sperren fehlen darin: Prüf sie vor jedem Flug.</p>
-  </details>
-  <details>
-    <summary>Speichern, Teilen, Exportieren</summary>
-    <form id="save"><input id="save-name" type="text" maxlength="60" placeholder="Name der Strecke" aria-label="Name der Strecke">
-      <button type="submit" disabled>Speichern</button></form>
-    <ul id="saved"></ul>
-    <div class="buttons">
-      <button id="share" type="button" disabled>Link kopieren</button>
+  <nav id="tabs" role="tablist" aria-label="Bereiche">
+    <button type="button" role="tab" id="tab-route" aria-controls="pane-route"><svg class="icon"><use href="#i-route"/></svg>Strecke</button>
+    <button type="button" role="tab" id="tab-flight" aria-controls="pane-flight"><svg class="icon"><use href="#i-wing"/></svg>Flugdaten</button>
+    <button type="button" role="tab" id="tab-map" aria-controls="pane-map"><svg class="icon"><use href="#i-layers"/></svg>Karte</button>
+    <button type="button" role="tab" id="tab-save" aria-controls="pane-save"><svg class="icon"><use href="#i-save"/></svg>Sichern &amp; teilen</button>
+  </nav>
+  <div id="panes">
+
+    <section id="pane-route" role="tabpanel" aria-labelledby="tab-route">
+      <div id="empty">
+        <h2><span class="mouse">Klick</span><span class="touch">Tipp</span> deine Strecke auf die Karte</h2>
+        <p>Der erste Punkt ist dein Start, jeder weitere verlängert die Linie. Dann siehst du, wie hoch du wo abfliegen musst.</p>
+        <button id="example" type="button">Beispiel ansehen</button>
+      </div>
+      <p id="hint" hidden>Setz jetzt den nächsten Punkt auf der Karte, oder flieg von hier los.</p>
+      <div id="result" hidden>
+        <div id="verdict"><b id="verdict-title"></b><p id="verdict-text"></p></div>
+        <div id="profile-slot"></div>
+        <dl id="total"></dl>
+      </div>
+      <button id="fly" class="primary" type="button" disabled><svg class="icon"><use href="#i-play"/></svg><span id="fly-text">Strecke in 3D abfliegen</span></button>
+      <div id="basis" hidden>
+        <button id="assume" type="button" title="Flugdaten ändern"><span></span><b>Ändern</b></button>
+        <p class="small forecast-text" role="status"></p>
+      </div>
+      <ul id="hits" aria-label="Lufträume auf der Strecke"></ul>
+      <ol id="points"></ol>
+      <p id="insert-hint" class="small" hidden>Punkte kannst du verschieben. Für einen Zwischenpunkt zieh das Plus auf der Linie an die gewünschte Stelle.</p>
+      <div id="route-tools" class="buttons" hidden>
+        <button id="close-route" type="button" disabled>Zurück zum Start</button>
+        <button id="reverse" type="button" disabled>Umkehren</button>
+        <button id="clear" class="danger" type="button" disabled>Alles löschen</button>
+      </div>
+      <details id="note" class="plain">
+        <summary>Nur zur Planung, ohne Auf- und Abwinde</summary>
+        <p>Der Wind ist eine Vorhersage und kann am Flugtag anders sein, Talwind und Lee trifft sie oft nicht. In Österreich sind die Geländehöhen genau, im Ausland sind Berge darin oft 35 m zu niedrig, manche über 85 m: Plan dort mehr Reserve ein. Seile und Bäume fehlen.</p>
+      </details>
+    </section>
+
+    <section id="pane-flight" role="tabpanel" aria-labelledby="tab-flight" hidden>
+      <h2>Dein Schirm</h2>
+      <label class="field"><span>Gleitzahl</span>
+        <input id="ratio" type="number" inputmode="decimal" min="1" max="20" step="0.1" data-step="0.5" value="8"></label>
+      <label class="field"><span>Fluggeschwindigkeit <small>km/h</small></span>
+        <input id="speed" type="number" inputmode="numeric" min="20" max="80" step="1" data-step="1" value="38"></label>
+      <h2>Sicherheit und Thermik</h2>
+      <label class="field"><span>Reserve über Gelände <small>m</small></span>
+        <input id="reserve" type="number" inputmode="numeric" min="0" max="2000" step="10" data-step="50" value="100"></label>
+      <label class="field"><span>Steigen in der Thermik <small>m/s</small></span>
+        <input id="climb" type="number" inputmode="decimal" min="0.1" max="10" step="0.1" data-step="0.5" value="2"></label>
+      <h2>Abflug</h2>
+      <div class="when">
+        <button id="earlier" type="button" aria-label="Eine Stunde früher">−1 h</button>
+        <input id="when" type="datetime-local" step="300" aria-label="Abflug am">
+        <button id="later" type="button" aria-label="Eine Stunde später">+1 h</button>
+      </div>
+      <h2 id="wind-title">Wind</h2>
+      <div id="wind-buttons" class="segments" role="group" aria-labelledby="wind-title">
+        <button type="button" data-wind="forecast">Vorhersage</button>
+        <button type="button" data-wind="own">Selbst eintragen</button>
+        <button type="button" data-wind="none">Ohne Wind</button>
+      </div>
+      <input id="wind-mode" type="hidden" value="forecast">
+      <p class="small forecast-text"></p>
+      <div id="own-wind" hidden>
+        <label class="field"><span>Kommt aus <small id="wind-compass"></small></span>
+          <input id="wind-from" type="number" inputmode="numeric" min="0" max="360" step="5" data-step="15" value="270"></label>
+        <label class="field"><span>Stärke <small>km/h</small></span>
+          <input id="wind-speed" type="number" inputmode="numeric" min="0" max="100" step="1" data-step="5" value="0"></label>
+      </div>
+    </section>
+
+    <section id="pane-map" role="tabpanel" aria-labelledby="tab-map" hidden>
+      <h2 id="base-title">Kartenbild</h2>
+      <div id="bases" role="radiogroup" aria-labelledby="base-title"></div>
+
+      <h2>Wetter und Thermik</h2>
+      <p id="only-online" class="small" hidden>Wind, Thermik und Flugwege gibt es nur auf der Webseite, nicht in der heruntergeladenen Fassung.</p>
+      <div data-online>
+        <label class="switch"><span>Windvorhersage<small>Farben und Pfeile, Höhe und Zeit wählbar. Lädt beim ersten Mal rund 9 MB.</small></span><input type="checkbox" role="switch" data-layer="wind"></label>
+        <div id="wind-slot"></div>
+        <label class="switch"><span>Thermik<small>Wo es oft steigt</small></span><input type="checkbox" role="switch" data-layer="thermik"></label>
+        <label class="switch"><span>Typische Flugwege<small>Wo viele fliegen</small></span><input type="checkbox" role="switch" data-layer="flugwege"></label>
+        <div id="kk7" class="sub" hidden>
+          <label class="field"><span>Jahreszeit</span><select id="season">
+            <option value="all">ganzes Jahr</option>
+            <option value="apr">Frühling</option>
+            <option value="jul">Sommer</option>
+            <option value="oct">Herbst</option>
+            <option value="jan">Winter</option>
+          </select></label>
+          <label class="field"><span>Tageszeit</span><select id="daytime">
+            <option value="all">ganzer Tag</option>
+            <option value="04">Vormittag</option>
+            <option value="07">Mittag</option>
+            <option value="10">Abend</option>
+          </select></label>
+          <p class="small">Je röter, desto wahrscheinlicher ist Thermik und desto öfter wird dort geflogen. Ohne Farbe gibt es zu wenige Flugdaten.</p>
+        </div>
+        <p class="small">Die Windfarben zeigen die Stärke laut Modell, nicht, ob es fliegbar ist. Talwind, Lee und Böen stimmen dort oft nicht.</p>
+      </div>
+
+      <h2>Auf der Karte zeigen</h2>
+      <label class="switch"><span>Gipfelnamen</span><input type="checkbox" role="switch" data-layer="gipfel"></label>
+      <label class="switch"><span>Orte und Straßen<small>nur Österreich</small></span><input type="checkbox" role="switch" data-layer="orte"></label>
+      <label class="switch"><span>Start- und Landeplätze<small id="sites-short"></small></span><input type="checkbox" role="switch" data-layer="plaetze"></label>
+      <div class="sub" data-for="plaetze">
+        <button id="sites-load" type="button">Plätze für diesen Ausschnitt laden</button>
+        <p id="sites-text" class="small" role="status"></p>
+        <p class="small"><b class="site start">S</b> Startplatz, <b class="site land">L</b> Landeplatz. Antippen zeigt Windrichtung und Hinweise. Eingetragen von Freiwilligen in
+          <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>, also unvollständig: Ob du dort starten oder landen darfst, klär vor Ort.</p>
+      </div>
+      <label class="switch"><span>Lufträume<small id="air-short"></small></span><input type="checkbox" role="switch" data-layer="luftraum"></label>
+      <div class="sub" data-for="luftraum">
+        <div class="buttons">
+          <button id="air-load" type="button">Luftraumdatei laden</button>
+          <button id="air-clear" type="button" hidden>Entfernen</button>
+        </div>
+        <p id="air-text" class="small" role="status"></p>
+        <p class="small">Die Datei für Österreich gibt es gratis bei
+          <a href="https://www.austrocontrol.at/piloten/vor_dem_flug/aim_produkte/luftraumstruktur" target="_blank" rel="noopener">Austro Control</a> (Format OpenAir).
+          Sie bleibt in deinem Browser. NOTAMs und kurzfristige Sperren fehlen darin: Prüf sie vor jedem Flug.</p>
+      </div>
+
+      <h2>Dreieck und Wettkampf</h2>
+      <label class="switch"><span>FAI-Bereiche<small>Der dritte Wendepunkt in Grün ergibt ein FAI-Dreieck</small></span><input id="fai" type="checkbox" role="switch"></label>
+      <label class="switch"><span>Wendepunkte als Zylinder<small>Den Radius stellst du bei jedem Punkt der Strecke ein. Die gestrichelte Linie ist der kürzeste Weg, Höhen werden entlang der Linie durch die Mittelpunkte gerechnet.</small></span><input id="cylinders" type="checkbox" role="switch"></label>
+      <nav class="site-links"><a href="index.html">Startseite</a> <a href="impressum.html">Impressum</a> <a href="datenschutz.html">Datenschutz</a></nav>
+    </section>
+
+    <section id="pane-save" role="tabpanel" aria-labelledby="tab-save" hidden>
+      <p id="save-empty" class="small">Setz zuerst mindestens zwei Punkte auf die Karte. Gespeicherte Strecken und Dateien kannst du jederzeit öffnen.</p>
+      <h2>Teilen</h2>
+      <div class="buttons">
+        <button id="share" type="button" disabled>Link kopieren</button>
+        <button id="qr" type="button" disabled>QR-Code für XCTrack</button>
+      </div>
+      <input id="share-link" type="text" readonly hidden aria-label="Link zur Strecke">
+      <div id="qr-box" hidden></div>
+      <h2>Meine Strecken</h2>
+      <form id="save"><input id="save-name" type="text" maxlength="60" placeholder="Name der Strecke" aria-label="Name der Strecke">
+        <button type="submit" disabled>Speichern</button></form>
+      <ul id="saved"></ul>
+      <h2>Dateien</h2>
+      <div class="files">
+        <button data-export="gpx" type="button" disabled><b>GPX</b><small>GPS-Geräte, Handy-Apps</small></button>
+        <button data-export="cup" type="button" disabled><b>CUP</b><small>SeeYou, Fluginstrumente</small></button>
+        <button data-export="xctsk" type="button" disabled><b>XCTSK</b><small>XCTrack</small></button>
+      </div>
       <button id="load" type="button">Datei öffnen</button>
-    </div>
-    <input id="share-link" type="text" readonly hidden aria-label="Link zur Strecke">
-    <div class="buttons">
-      <button data-export="cup" type="button" disabled>CUP</button>
-      <button data-export="gpx" type="button" disabled>GPX</button>
-      <button data-export="xctsk" type="button" disabled>XCTSK</button>
-      <button id="qr" type="button" disabled>QR-Code</button>
-    </div>
-    <div id="qr-box" hidden></div>
-    <p class="small">CUP ist für SeeYou und viele Fluginstrumente, GPX für GPS-Geräte und Handy-Apps, XCTSK und QR-Code sind für XCTrack. Öffnen geht mit denselben Dateien.</p>
-  </details>
-  <input id="file" type="file" hidden>
-  <fieldset id="kk7" hidden>
-    <legend>Thermik und Flugwege</legend>
-    <label>Jahreszeit <select id="season">
-      <option value="all">ganzes Jahr</option>
-      <option value="apr">Frühling</option>
-      <option value="jul">Sommer</option>
-      <option value="oct">Herbst</option>
-      <option value="jan">Winter</option>
-    </select></label>
-    <label>Tageszeit <select id="daytime">
-      <option value="all">ganzer Tag</option>
-      <option value="04">Vormittag</option>
-      <option value="07">Mittag</option>
-      <option value="10">Abend</option>
-    </select></label>
-    <p>Je röter, desto wahrscheinlicher ist Thermik und desto öfter wird dort geflogen. Ohne Farbe gibt es zu wenige Flugdaten.</p>
-  </fieldset>
-  <ol id="points"></ol>
-  <div id="buttons">
-    <button id="undo" type="button" disabled>Letzten Punkt löschen</button>
-    <button id="clear" type="button" disabled>Alles löschen</button>
+      <p class="small">Öffnen geht mit denselben Formaten. Am PC kannst du die Datei auch auf die Karte ziehen.</p>
+    </section>
+    <input id="file" type="file" hidden>
   </div>
-  <p id="note">Ohne Auf- und Abwinde gerechnet. Der Wind ist eine Vorhersage und kann am Flugtag anders sein, Talwind und Lee trifft sie oft nicht. In Österreich sind die Geländehöhen genau, im Ausland sind Berge darin oft 35 m zu niedrig, manche über 85 m: Plan dort mehr Reserve ein. Seile und Bäume fehlen. Nur zur Planung. Die Farben der Windkarte zeigen die Stärke laut Modell, nicht, ob es fliegbar ist. Talwind, Lee und Böen stimmen dort oft nicht.</p>
-  <nav class="site-links"><a href="impressum.html">Impressum</a> <a href="datenschutz.html">Datenschutz</a></nav>
 </aside>
 <script src="vendor/leaflet/leaflet.js"></script>
-<script src="geo.js"></script>
-<script src="task.js"></script>
-<script src="airspace.js"></script>
-<script src="files.js"></script>
-<script src="sites.js"></script>
+<script src="geo.js?v=10"></script>
+<script src="task.js?v=10"></script>
+<script src="airspace.js?v=10"></script>
+<script src="files.js?v=10"></script>
+<script src="sites.js?v=10"></script>
 <script src="vendor/qrcode/qrcode.js"></script>
-<script src="elevation.js"></script>
+<script src="elevation.js?v=10"></script>
 <script src="peaks/index.js"></script>
-<script src="peaks.js"></script>
-<script src="relief.js"></script>
-<script src="wind.js"></script>
-<script src="forecast.js"></script>
-<script src="windmap.js"></script>
-<script src="sun.js"></script>
-<script src="flight3d.js"></script>
-<script src="app.js"></script>
+<script src="peaks.js?v=10"></script>
+<script src="relief.js?v=10"></script>
+<script src="wind.js?v=10"></script>
+<script src="forecast.js?v=10"></script>
+<script src="windmap.js?v=10"></script>
+<script src="sun.js?v=10"></script>
+<script src="flight3d.js?v=10"></script>
+<script src="panel.js?v=10"></script>
+<script src="app.js?v=10"></script>
 </body>
 </html>

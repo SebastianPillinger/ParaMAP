@@ -3,7 +3,8 @@ const num = (v, digits = 0) =>
   v.toLocaleString("de-AT", { minimumFractionDigits: digits, maximumFractionDigits: digits });
 const km = (m) => (m < 1000 ? `${num(m)} m` : `${num(m / 1000, 2)} km`);
 
-const map = L.map("map").setView([47.6, 13.4], 8);
+const map = L.map("map", { zoomControl: false }).setView([47.6, 13.4], 8);
+L.control.zoom({ position: "topright", zoomInTitle: "Hineinzoomen", zoomOutTitle: "Herauszoomen" }).addTo(map);
 L.control.scale({ imperial: false }).addTo(map);
 map.attributionControl.addAttribution(
   'Höhen: <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md">Terrain Tiles</a>');
@@ -65,18 +66,11 @@ if (store.get("luftraum") !== "aus") airLayer.addTo(map);
 const siteLayer = L.layerGroup();
 if (store.get("plaetze") !== "aus") siteLayer.addTo(map);
 // Die Windkarte braucht einen Worker und damit die Webseite. Sie lädt einige MB, also nie von selbst.
-const windMap = windLayer({ store, below: $("wind-map"), when: departure });
-const overlays = [
-  { key: "gipfel", title: "Gipfelnamen", layer: peaks },
-  ...(hosted ? [
-    { key: "wind", title: "Windvorhersage", layer: windMap },
-    { key: "thermik", title: "Thermik", layer: thermals },
-    { key: "flugwege", title: "Typische Flugwege", layer: skyways },
-  ] : []),
-  { key: "plaetze", title: "Start- und Landeplätze", layer: siteLayer },
-  { key: "luftraum", title: "Lufträume (aus deiner Datei)", layer: airLayer },
-  { key: "orte", title: "Orte und Straßen (nur Österreich)", layer: labels },
-];
+const windMap = windLayer({ store, below: $("wind-slot"), phone: Panel.phone, when: departure });
+const overlays = { gipfel: peaks, plaetze: siteLayer, luftraum: airLayer, orte: labels,
+  ...(hosted ? { wind: windMap, thermik: thermals, flugwege: skyways } : {}) };
+for (const el of document.querySelectorAll("[data-online]")) el.hidden = !hosted;
+$("only-online").hidden = hosted;
 if (hosted && store.get("thermik") === "an") thermals.addTo(map);
 if (hosted && store.get("flugwege") === "an") skyways.addTo(map);
 const showKk7Options = () => {
@@ -90,21 +84,68 @@ for (const id of ["season", "daytime"]) {
     skyways.setUrl(kk7Url("skyways"));
   };
 }
-L.control.layers(layers, Object.fromEntries(overlays.map((o) => [o.title, o.layer])), { collapsed: window.innerWidth <= 700 }).addTo(map);
-map.on("baselayerchange", (e) => store.set("kartendarstellung", e.name));
-const remember = (state) => (e) => {
-  store.set(overlays.find((o) => o.layer === e.layer).key, state);
+// Schalter für die Ebenen
+const switches = [...document.querySelectorAll("[data-layer]")].filter((box) => overlays[box.dataset.layer]);
+function showSwitches() {
+  for (const box of switches) {
+    const { layer } = box.dataset;
+    box.checked = map.hasLayer(overlays[layer]);
+    const more = document.querySelector(`[data-for="${layer}"]`);
+    if (more) more.hidden = !box.checked;
+  }
   showKk7Options();
+}
+for (const box of switches) box.onchange = () => {
+  const layer = overlays[box.dataset.layer];
+  if (box.checked) layer.addTo(map);
+  else layer.remove();
 };
-map.on("overlayadd", remember("an"));
-map.on("overlayremove", remember("aus"));
-$("wind-map").hidden = !hosted;
-$("wind-map").onclick = () => (map.hasLayer(windMap) ? windMap.remove() : windMap.addTo(map));
 map.on("layeradd layerremove", ({ layer }) => {
-  if (layer === windMap) $("wind-map").textContent = `Wind auf der Karte ${map.hasLayer(windMap) ? "ausblenden" : "zeigen"}`;
+  const key = Object.keys(overlays).find((k) => overlays[k] === layer);
+  if (!key) return;
+  store.set(key, map.hasLayer(layer) ? "an" : "aus");
+  showSwitches();
 });
+showSwitches();
+
+// Auswahl des Kartenbilds mit kleinen Vorschaubildern, die auf dieser Seite liegen
+const BASES = { "Topografisch": ["topo"], "Farbrelief": ["relief"], "Outdoor (Wege und Radrouten)": ["outdoor", "Outdoor", "Wege, Radrouten"],
+  "Straßenkarte": ["strassen", "Straßen"], "Luftbild (nur Österreich)": ["luftbild", "Luftbild", "nur Österreich"],
+  "Geländerelief (nur Österreich)": ["gelaende", "Gelände", "nur Österreich"] };
+$("bases").append(...Object.entries(BASES).map(([key, [image, title = key, hint]]) => {
+  const label = document.createElement("label"), input = document.createElement("input"), img = document.createElement("img");
+  const text = document.createElement("span");
+  Object.assign(input, { type: "radio", name: "base", checked: map.hasLayer(layers[key]) });
+  Object.assign(img, { src: `bilder/karten/${image}.webp`, alt: "", width: 112, height: 72, loading: "lazy" });
+  text.textContent = title;
+  if (hint) {
+    const small = document.createElement("small");
+    small.textContent = hint;
+    text.append(small);
+  }
+  input.onchange = () => {
+    for (const layer of Object.values(layers)) if (layer !== layers[key]) layer.remove();
+    layers[key].addTo(map);
+    store.set("kartendarstellung", key);
+  };
+  label.append(input, img, text);
+  return label;
+}));
 map.attributionControl.addAttribution(
   'Gipfel: © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>, <a href="https://overturemaps.org">Overture Maps</a>');
+{
+  // Werkzeuge unter den Zoomknöpfen
+  const tools = new L.Control({ position: "topright" });
+  tools.onAdd = () => $("map-tools");
+  tools.addTo(map);
+  L.DomEvent.disableClickPropagation($("map-tools"));
+  // Am Handy klappen die Quellenangaben nach der ersten Berührung der Karte zu einem „i“ zusammen.
+  const credit = map.attributionControl.getContainer();
+  const fold = (on) => credit.classList.toggle("folded", on);
+  map.on("click dragstart", () => fold(true));
+  credit.addEventListener("click", (e) => { if (!e.target.closest("a")) fold(!credit.classList.contains("folded")); });
+  L.DomEvent.disableClickPropagation(credit);
+}
 
 const line = L.polyline([], { color: "#c2185b", weight: 4, interactive: false }).addTo(map);
 // Unsichtbare, breitere Linie darüber: ein Klick darauf fügt einen Zwischenpunkt ein.
@@ -150,7 +191,7 @@ async function loadHeight(p) {
     p.loose = false;
     showError("");
   } catch {
-    showError("Die Geländehöhe konnte nicht geladen werden. Du kannst die Höhe unten selbst eintragen.");
+    showError("Die Geländehöhe konnte nicht geladen werden. Du kannst die Höhe beim Punkt selbst eintragen.");
   }
   render();
 }
@@ -171,7 +212,12 @@ function insert(latlng, index, { h = null, r = null, name: label = null, loose =
   loadHeight(p);
 }
 
-map.on("click", (e) => insert(e.latlng, points.length));
+map.on("click", (e) => {
+  // Am Handy schließt ein Tipp auf die Karte erst das offene Bedienfeld, statt ungewollt einen Punkt zu setzen.
+  const sheet = document.body.dataset.sheet;
+  if (Panel.phone.matches && (sheet === "full" || (sheet === "half" && Panel.active !== "tab-route"))) return Panel.sheet("peek");
+  insert(e.latlng, points.length);
+});
 hitLine.on("click", (e) => {
   const at = points.map((p) => map.latLngToLayerPoint(p.marker.getLatLng()));
   let best = 1, min = Infinity;
@@ -217,9 +263,25 @@ function remove(p) {
 }
 $("undo").onclick = () => remove(points[points.length - 1]);
 $("clear").onclick = () => {
+  const old = points.map((p) => ({ ...p, ...p.marker.getLatLng(), name: p.label, h: p.custom }));
   points.splice(0).forEach((p) => p.marker.remove());
   showError("");
   render();
+  Panel.toast("Strecke gelöscht", () => {
+    points.splice(0).forEach((p) => p.marker.remove());
+    old.forEach((p, i) => insert([p.lat, p.lng], i, p));
+  });
+};
+function fitRoute() {
+  const size = map.getSize(), covered = Panel.covered;
+  map.fitBounds(L.latLngBounds(points.map((p) => p.marker.getLatLng())), { maxZoom: 13,
+    paddingTopLeft: [40, 56], paddingBottomRight: [56, Math.min(covered + 64, size.y - 160)] });
+}
+$("fit").onclick = fitRoute;
+$("example").onclick = () => {
+  map.attributionControl.getContainer().classList.add("folded");
+  setRoute([
+    { lat: 47.33818, lng: 12.91115 }, { lat: 47.32936, lng: 12.73762 }, { lat: 47.23244, lng: 12.77082 }]);
 };
 for (const id of ["ratio", "reserve", "speed", "climb"]) {
   const saved = store.get(id);
@@ -245,23 +307,29 @@ async function flightRoute() {
   };
 }
 $("fly").onclick = async () => {
-  $("fly").disabled = true;
+  flyReady(false);
   try {
     const route = await flightRoute();
-    if (!route) throw new Error($("verdict").textContent);
+    if (!route) throw new Error($("verdict-text").textContent);
     await Flight3D.open({ ...route, store, when: Sun.local(departure()),
       restart: async (when) => { // neue Startzeit: mit dem Wind dieser Zeit neu rechnen
         $("when").value = when;
         render();
-        return (await flightRoute()) ?? { problem: $("verdict").textContent };
+        return (await flightRoute()) ?? { problem: $("verdict-text").textContent };
       } });
     showError("");
   } catch (e) {
     showError(e.message);
   }
-  $("fly").disabled = false;
+  flyReady(true);
 };
-window.addEventListener("resize", () => redraw?.());
+function flyReady(on) {
+  $("fly").disabled = !on;
+  $("fly-quick").hidden = !on;
+}
+$("fly-quick").onclick = () => $("fly").click();
+// Auch nötig, wenn der Bereich Strecke erst aufgeklappt wird
+new ResizeObserver(() => redraw?.()).observe($("profile"));
 
 function drawLine() {
   const route = points.map((p) => p.marker.getLatLng());
@@ -280,9 +348,14 @@ function render() {
   remembered();
   // Nur die Nummer ändern: ein neues Symbol beim Loslassen würde einen Klick auf die Karte auslösen.
   points.forEach((p, i) => (p.marker.getElement().textContent = i + 1));
-  $("undo").disabled = $("clear").disabled = !points.length;
-  $("hint").hidden = points.length > 1;
-  $("insert-hint").hidden = points.length < 2;
+  $("undo").disabled = $("clear").disabled = $("fit").disabled = !points.length;
+  $("empty").hidden = points.length > 0;
+  $("route-tools").hidden = !points.length;
+  $("hint").hidden = points.length !== 1;
+  $("insert-hint").hidden = $("basis").hidden = points.length < 2;
+  $("save-empty").hidden = points.length > 1;
+  $("fly").hidden = !points.length;
+  assumptions();
 
   $("points").replaceChildren(...points.map((p, i) => row(p, i)));
   const run = ++profileRun;
@@ -292,10 +365,14 @@ function render() {
   drawFai(result);
   for (const b of routeButtons) b.disabled = points.length < 2;
   const single = points.length === 1 && height(points[0]) !== null;
-  $("fly").textContent = points.length === 1 ? "Von hier in 3D losfliegen" : "Strecke in 3D abfliegen";
-  $("fly").disabled = !single;
+  $("fly-text").textContent = points.length === 1 ? "Von hier in 3D losfliegen" : "Strecke in 3D abfliegen";
+  flyReady(single);
   if (points.length < 2 || points.some((p) => height(p) === null)) {
     $("result").hidden = true;
+    $("hits").replaceChildren();
+    if (!points.length) summary("Strecke planen", "Tipp auf die Karte, um den Start zu setzen");
+    else if (points.length === 1) summary(name(0), "Tipp jetzt den nächsten Punkt an");
+    else summary("Strecke", "Geländehöhe wird geladen …");
     if (points.length < 2) showProfile(false);
     return;
   }
@@ -304,50 +381,57 @@ function render() {
     (sum, p, i) => sum + Geo.distance(points[i].marker.getLatLng(), p.marker.getLatLng()), 0);
   const g = Geo.glide(dist, height(points[0]), height(points[points.length - 1]));
   const rows = [
-    ["Nötige Gleitzahl", ratioText(g), true],
-    ["Gleitwinkel", g.angle === null ? "–" : `${num(g.angle, 1)}°`, true],
     ["Länge", km(g.dist)],
-    ["Höhenunterschied", `${num(g.drop)} m`],
-    ...(tour ? [["Kürzester Weg durch die Zylinder", km(tour.dist)]] : []),
     ["Flugzeit mit Steigen", "…"],
+    ["Nötige Gleitzahl", ratioText(g)],
+    ["Gleitwinkel", g.angle === null ? "–" : `${num(g.angle, 1)}°`],
+    ["Ziel gegenüber Start", Math.abs(g.drop) < 1 ? "gleich hoch" : `${num(Math.abs(g.drop))} m ${g.drop > 0 ? "tiefer" : "höher"}`],
+    ...(tour ? [["Weg durch die Zylinder", km(tour.dist)]] : []),
     ...(result ? [[`${KINDS[result.kind]}${result.closed ? ", geschlossen" : ""}`,
       `${num(result.points, 1)} Punkte`]] : []),
   ];
-  $("total").replaceChildren(...rows.flatMap(([k, v, main]) => {
-    const dt = document.createElement("dt"), dd = document.createElement("dd");
+  $("total").replaceChildren(...rows.map(([k, v]) => {
+    const box = document.createElement("div"), dt = document.createElement("dt"), dd = document.createElement("dd");
     dt.textContent = k;
     dd.textContent = v;
-    if (main) dt.className = dd.className = "main";
-    return [dt, dd];
+    box.append(dt, dd);
+    return box;
   }));
-  verdict("", "Gelände entlang der Linie wird geprüft …");
+  verdict("", "Wird gerechnet …", "Gelände entlang der Linie wird geprüft.");
   $("result").hidden = false;
   showProfile(true);
   planning = planRoute(run, g);
 }
 
+// Die nötigen Höhen eines Abschnitts trägt planLeg() ein, sobald sie gerechnet sind.
+const openLegs = new Set(); // Abschnitte mit aufgeklappten Einzelheiten
 function row(p, i) {
   const li = document.createElement("li");
   if (i > 0) {
-    const a = points[i - 1];
-    const d = Geo.distance(a.marker.getLatLng(), p.marker.getLatLng());
+    const d = Geo.distance(points[i - 1].marker.getLatLng(), p.marker.getLatLng());
     const leg = document.createElement("div");
     leg.className = "leg";
-    const known = height(a) !== null && height(p) !== null;
-    const g = known && Geo.glide(d, height(a), height(p));
-    leg.textContent = known
-      ? `↓ ${km(d)}, ${num(g.drop)} m, ${ratioText(g)}${g.angle === null ? "" : `, ${num(g.angle, 1)}°`}`
-      : `↓ ${km(d)}`;
+    leg.textContent = km(d);
     li.append(leg);
   }
   const box = document.createElement("div");
   box.className = "row";
+  const badge = document.createElement("span");
+  badge.className = "badge";
+  badge.textContent = i + 1;
   const label = document.createElement("span");
   label.className = "name";
-  label.textContent = `${i + 1}. ${name(i)}`;
+  label.textContent = name(i);
+  if (p.custom !== null && p.ground !== null) {
+    const t = document.createElement("small");
+    t.textContent = `Gelände hier: ${num(p.ground)} m`;
+    label.append(t);
+  }
   const input = document.createElement("input");
   input.type = "number";
+  input.inputMode = "numeric";
   input.step = "1";
+  input.title = "Höhe in Metern, zum Beispiel deine Flughöhe";
   input.setAttribute("aria-label", `Höhe ${name(i)} in Metern`);
   const h = height(p);
   input.value = h === null ? "" : Math.round(h);
@@ -358,16 +442,20 @@ function row(p, i) {
   };
   const del = document.createElement("button");
   del.type = "button";
+  del.className = "x";
   del.textContent = "✕";
   del.setAttribute("aria-label", `${name(i)} löschen`);
   del.onclick = () => remove(p);
-  box.append(label, input, "m", del);
+  const high = document.createElement("label");
+  high.className = "high";
+  high.append(input, "m");
+  box.append(badge, label, high, del);
   li.append(box);
   if ($("cylinders").checked && i > 0) {
     const field = document.createElement("label");
     field.className = "radius";
     const radius = document.createElement("input");
-    Object.assign(radius, { type: "number", min: 10, max: 100000, step: 10, value: p.r ?? RADIUS });
+    Object.assign(radius, { type: "number", inputMode: "numeric", min: 10, max: 100000, step: 10, value: p.r ?? RADIUS });
     radius.onchange = () => {
       p.r = radius.valueAsNumber > 0 ? radius.valueAsNumber : null;
       render();
@@ -375,19 +463,31 @@ function row(p, i) {
     field.append("Zylinder, Radius (m)", radius);
     li.append(field);
   }
-  if (p.custom !== null && p.ground !== null) {
-    const t = document.createElement("div");
-    t.className = "terrain";
-    t.textContent = `Gelände hier: ${num(p.ground)} m`;
-    li.append(t);
-  }
   return li;
 }
 
-function verdict(cls, text) {
+function verdict(cls, title, text = "") {
   $("verdict").className = cls;
-  $("verdict").textContent = text;
+  $("verdict-title").textContent = title;
+  $("verdict-text").textContent = text;
+  const dist = points.slice(1).reduce((sum, p, i) => sum + Geo.distance(points[i].marker.getLatLng(), p.marker.getLatLng()), 0);
+  summary(km(dist), title, cls);
 }
+// Kurzfassung in der Leiste am Handy
+function summary(main, sub, cls = "") {
+  $("sum-main").textContent = main;
+  $("sum-sub").textContent = sub;
+  $("sum-sub").className = cls;
+}
+// Womit gerechnet wird, damit es neben dem Ergebnis steht
+function assumptions() {
+  const set = settings(), mode = $("wind-mode").value, when = new Date(departure());
+  $("assume").firstElementChild.textContent = [`Gleitzahl ${num(set.ratio || 0, 1)}`, `Reserve ${num(set.reserve)} m`,
+    `${when.toLocaleDateString("de-AT", { weekday: "short", day: "numeric", month: "numeric", timeZone: "Europe/Vienna" })} ${clock(departure())} Uhr`,
+    mode === "forecast" ? "Wind laut Vorhersage" : mode === "own" ? `Wind ${windText(set.wind)}` : "ohne Wind"].join(" · ");
+  $("wind-compass").textContent = compass(set.wind.from);
+}
+$("assume").onclick = () => Panel.open("tab-flight");
 
 function showProfile(on) {
   if (!on) redraw = null;
@@ -400,15 +500,14 @@ function showProfile(on) {
 async function planRoute(run, g) {
   const set = settings();
   const { ratio, reserve } = set;
-  const fail = (text) => {
-    $("plan").hidden = true;
+  const fail = (title, text) => {
     $("hits").replaceChildren();
     redraw = null;
     $("profile").replaceChildren();
-    [...$("total").children].find((el) => el.textContent === "…")?.replaceChildren("–");
-    verdict("bad", text);
+    [...$("total").querySelectorAll("dd")].find((el) => el.textContent === "…")?.replaceChildren("–");
+    verdict("bad", title, text);
   };
-  if (!(ratio > 0)) return fail("Trag die Gleitzahl deines Schirms ein, um die Strecke zu planen.");
+  if (!(ratio > 0)) return fail("Gleitzahl fehlt", "Trag die Gleitzahl deines Schirms ein, um die Strecke zu planen.");
   const step = Math.max(30, g.dist / 1500);
   const stops = points.map((p) => p.marker.getLatLng());
   const weather = loadAir(stops, set); // meldet Fehler selbst
@@ -420,7 +519,7 @@ async function planRoute(run, g) {
       return { track: s.map((q, k) => ({ ...q, ground: heights[k] })), target: height(p) };
     }));
   } catch {
-    if (run === profileRun) fail("Das Gelände entlang der Strecke konnte nicht geladen werden.");
+    if (run === profileRun) fail("Nicht berechnet", "Das Gelände entlang der Strecke konnte nicht geladen werden.");
     return;
   }
   const { air, samples, trouble } = await weather;
@@ -435,41 +534,40 @@ async function planRoute(run, g) {
   const plan = Geo.route(legs, start, { ...set, launch: points[0].custom === null });
   if (plan.stuck) {
     const { leg, k, h, t } = plan.stuck, wind = legs[leg].wind(k, h, t);
-    return fail(`Auf dem Abschnitt ${leg + 1} → ${leg + 2} kommst du bei ${km(legs[leg].track[k].d)} nicht voran: ` +
+    return fail("Zu viel Gegenwind", `Auf dem Abschnitt ${leg + 1} → ${leg + 2} kommst du bei ${km(legs[leg].track[k].d)} nicht voran: ` +
       `In ${num(h)} m weht es mit ${windText(wind)}.` +
       (h > legs[leg].target + 1500 ? " So hoch müsstest du dort sein, um ohne Steigen anzukommen: Setz Zwischenpunkte, wo du Thermik erwartest." : "") +
-      " Oder nimm eine andere Abflugzeit oder „ohne Wind rechnen“.");
+      " Oder nimm eine andere Abflugzeit oder „Ohne Wind“.");
   }
   const missing = plan.nonstop - start;
   const arrival = plan.arrival - height(points[points.length - 1]);
   if (missing <= 5) {
-    verdict("ok", `Vom Start mit ${num(start)} m geht es ohne Nachsteigen bis ans Ziel, ` +
+    verdict("ok", "Die Höhe reicht", `Vom Start mit ${num(start)} m geht es ohne Nachsteigen bis ans Ziel, ` +
       `Ankunft rund ${num(arrival)} m über dem Zielpunkt.`);
   } else if (plan.nonstop === Infinity) {
-    verdict("bad", "Ohne Nachsteigen geht es bei diesem Wind nicht bis ans Ziel.");
+    verdict("climb", "Nur mit Nachsteigen", "Ohne Nachsteigen geht es bei diesem Wind nicht bis ans Ziel.");
   } else {
-    verdict("bad", `Ohne Nachsteigen müsstest du am Start auf ${num(plan.nonstop)} m sein, ` +
+    verdict("climb", `Am Start fehlen ${num(missing)} m`, `Ohne Nachsteigen müsstest du am Start auf ${num(plan.nonstop)} m sein, ` +
       `das sind ${num(missing)} m mehr als eingetragen.`);
   }
   if (plan.legs.some((l) => l.depart > 4000))
-    $("verdict").textContent += " Mindestens ein Abschnitt ist für einen einzigen Gleitflug zu lang: Setz dort Zwischenpunkte, wo du Thermik erwartest.";
-  if (trouble) $("verdict").textContent += " Achtung: ohne Wind gerechnet, weil die Vorhersage fehlt.";
-  $("plan").hidden = false;
-  $("plan").tBodies[0].replaceChildren(...plan.legs.map((leg, i) => planRow(leg, i, legs[i], start, plan)));
+    $("verdict-text").textContent += " Mindestens ein Abschnitt ist für einen einzigen Gleitflug zu lang: Setz dort Zwischenpunkte, wo du Thermik erwartest.";
+  if (trouble) $("verdict-text").textContent += " Achtung: ohne Wind gerechnet, weil die Vorhersage fehlt.";
+  plan.legs.forEach((leg, i) => planLeg(leg, i, legs[i], start, plan));
   flightData = { legs, plan, start, ...set, air };
   const { flight } = plan;
   if (samples) {
     const from = departure(), gust = Forecast.gust(samples, from, from + flight.time * 1000);
-    if (gust !== null) $("forecast-text").textContent += ` Böen am Boden entlang der Strecke bis ${num(gust * 3.6)} km/h.`;
+    if (gust !== null) sayForecast(` Böen am Boden entlang der Strecke bis ${num(gust * 3.6)} km/h.`, true);
     if (!Forecast.wind(air.spot(stops.at(-1)), 1000, from + flight.time * 1000))
-      $("forecast-text").textContent += " Gegen Ende des Flugs reicht die Vorhersage nicht mehr, dort ist ohne Wind gerechnet.";
+      sayForecast(" Gegen Ende des Flugs reicht die Vorhersage nicht mehr, dort ist ohne Wind gerechnet.", true);
   }
   const min = Math.round(flight.time / 60);
-  [...$("total").children].find((el) => el.textContent === "…")
+  [...$("total").querySelectorAll("dd")].find((el) => el.textContent === "…")
     ?.replaceChildren(`${Math.floor(min / 60)}:${String(min % 60).padStart(2, "0")} h`);
   const zones = airAlong(legs, plan, flight);
   showHits(zones);
-  $("fly").disabled = false;
+  flyReady(true);
   redraw = () => drawProfile(legs, plan, start, zones);
   redraw();
 }
@@ -485,30 +583,30 @@ function meanWind({ wind }, { h, t }) {
   return Wind.toWind(u, v);
 }
 
-function planRow(leg, i, way, start, plan) {
+function planLeg(leg, i, way, start, plan) {
   const { track } = way, glide = plan.flight.parts.find((p) => p.kind === "glide" && p.leg === i);
-  const wind = meanWind(way, glide);
-  const tr = document.createElement("tr");
-  const cell = (main, ...notes) => {
-    const td = document.createElement("td");
-    td.append(main, ...notes.filter(Boolean).map((t) => {
-      const small = document.createElement("small");
-      small.textContent = t;
-      return small;
-    }));
-    return td;
+  const wind = meanWind(way, glide), g = Geo.glide(leg.dist, height(points[i]), height(points[i + 1]));
+  const el = (tag, cls, ...text) => {
+    const node = document.createElement(tag);
+    node.className = cls;
+    node.append(...text);
+    return node;
   };
   // Was am Ausgangspunkt fehlt: am Start gegenüber der eigenen Höhe, sonst gegenüber der Ankunft davor.
   const climb = leg.depart - (i === 0 ? start : plan.legs[i - 1].arrive);
-  tr.append(
-    cell(`${i + 1} → ${i + 2}`, `${km(leg.dist)}, ab ${clock(departure() + glide.t0 * 1000)} Uhr`,
-      wind.speed > 0 && `Wind Ø ${windText(wind)}`,
-      wind.speed > 0 && `${num(leg.speed * 3.6)} km/h, Gleitzahl ${num(leg.ratio, 1)} über Grund`,
-      leg.obstacle > 0 && leg.obstacle < leg.dist && `Gelände bei ${km(leg.obstacle)} zählt`),
-    cell(`${num(leg.depart)} m`, `${num(leg.depart - track[0].ground)} m ü. Grund`,
-      climb > 5 && `${num(climb)} m steigen`),
-    cell(`${num(leg.arrive)} m`, `${num(leg.arrive - track[track.length - 1].ground)} m ü. Grund`));
-  return tr;
+  const more = el("details", "", el("summary", "", `${km(leg.dist)} · ab ${clock(departure() + glide.t0 * 1000)} Uhr`));
+  more.open = openLegs.has(i);
+  more.ontoggle = () => (more.open ? openLegs.add(i) : openLegs.delete(i));
+  more.append(...[
+    `Abflug ${num(leg.depart - track[0].ground)} m über Grund`,
+    `Ankunft in ${num(leg.arrive)} m, das sind ${num(leg.arrive - track[track.length - 1].ground)} m über Grund`,
+    leg.obstacle > 0 && leg.obstacle < leg.dist && `Entscheidend ist das Gelände bei ${km(leg.obstacle)}`,
+    wind.speed > 0 && `Wind im Mittel ${windText(wind)}`,
+    wind.speed > 0 && `${num(leg.speed * 3.6)} km/h und Gleitzahl ${num(leg.ratio, 1)} über Grund`,
+    `Von Punkt zu Punkt: ${num(g.drop)} m Höhenunterschied, ${ratioText(g)}${g.angle === null ? "" : `, ${num(g.angle, 1)}°`}`,
+  ].filter(Boolean).map((text) => el("div", "", text)));
+  $("points").children[i + 1].querySelector(".leg").replaceChildren(
+    el("div", "need", "Abflug mind. ", el("b", "", `${num(leg.depart)} m`), ...(climb > 5 ? [el("span", "rise", `${num(climb)} m steigen`)] : [])), more);
 }
 
 function drawProfile(legs, plan, start, air) {
@@ -607,7 +705,7 @@ function departure() {
 async function loadAir(stops, set) {
   const mode = $("wind-mode").value, from = departure();
   const fixed = { spot: () => null, wind: () => (mode === "own" ? set.wind : { from: 0, speed: 0 }), follow() {}, calm: mode !== "own" };
-  const say = (text) => { if (mode === $("wind-mode").value && from === departure()) $("forecast-text").textContent = text; };
+  const say = (text) => { if (mode === $("wind-mode").value && from === departure()) sayForecast(text); };
   if (mode !== "forecast") {
     say("");
     return { air: fixed };
@@ -639,14 +737,23 @@ async function loadAir(stops, set) {
   };
   return { air, samples };
 }
+function sayForecast(text, more = false) {
+  for (const el of document.querySelectorAll(".forecast-text")) el.textContent = (more ? el.textContent : "") + text;
+}
 function showWindMode() {
+  for (const b of $("wind-buttons").children) b.setAttribute("aria-pressed", String(b.dataset.wind === $("wind-mode").value));
   $("own-wind").hidden = $("wind-mode").value !== "own";
 }
 if (["own", "none"].includes(store.get("wind-modus"))) $("wind-mode").value = store.get("wind-modus");
 showWindMode();
-$("wind-mode").onchange = () => {
-  store.set("wind-modus", $("wind-mode").value);
+for (const b of $("wind-buttons").children) b.onclick = () => {
+  $("wind-mode").value = b.dataset.wind;
+  store.set("wind-modus", b.dataset.wind);
   showWindMode();
+  render();
+};
+for (const [id, hours] of [["earlier", -1], ["later", 1]]) $(id).onclick = () => {
+  $("when").value = Sun.local(departure() + hours * 3600000);
   render();
 };
 for (const id of ["when", "wind-from", "wind-speed"]) $(id).onchange = render;
@@ -715,7 +822,7 @@ function showSites() {
       icon: L.divIcon({ className: `site ${s.takeoff ? "start" : "land"}`, html: s.takeoff ? "S" : "L", iconSize: [20, 20] }),
     }).bindPopup(box).addTo(siteLayer);
   }
-  $("sites-short").textContent = sites.size ? ` ${num(sites.size)} geladen` : "";
+  $("sites-short").textContent = sites.size ? `${num(sites.size)} geladen` : "noch keine geladen";
 }
 $("sites-load").onclick = async () => {
   const say = (text) => ($("sites-text").textContent = text);
@@ -762,7 +869,7 @@ function setAirspace(text, loaded) {
       .bindTooltip(tip, { sticky: true }).addTo(airLayer);
   }
   const days = Math.floor((Date.now() - loaded) / 86400000);
-  $("air-short").textContent = ` ${num(list.length)} geladen`;
+  $("air-short").textContent = `${num(list.length)} geladen`;
   $("air-text").textContent = `Geladen am ${new Date(loaded).toLocaleDateString("de-AT")}. ` +
     (days >= 28 ? "Die Daten ändern sich alle 28 Tage: Lade die aktuelle Datei. " : "") +
     (broken ? `${broken} ${broken === 1 ? "Eintrag war" : "Einträge waren"} nicht lesbar und ${broken === 1 ? "fehlt" : "fehlen"}. ` : "") +
@@ -772,7 +879,7 @@ function setAirspace(text, loaded) {
 function noAirspace() {
   spaces = [];
   airLayer.clearLayers();
-  $("air-short").textContent = "";
+  $("air-short").textContent = "aus deiner Datei, noch keine geladen";
   $("air-text").textContent = "Noch keine Lufträume geladen. Mit Datei siehst du sie auf der Karte und im Höhenprofil und wirst gewarnt, wenn deine Strecke hineinführt.";
   $("air-clear").hidden = true;
 }
@@ -818,7 +925,7 @@ function setRoute(list, set = {}, loose = false) {
   if (set.k > 0) $("wind-mode").value = "own"; // Link mit eigenem Wind
   showWindMode();
   list.forEach((p, i) => insert([p.lat, p.lng], i, { h: p.h || null, r: p.r, name: /^Punkt \d+$/.test(p.name) ? null : p.name, loose: loose && !!p.h }));
-  if (list.length) map.fitBounds(L.latLngBounds(list.map((p) => [p.lat, p.lng])), { padding: [40, 40], maxZoom: 13 });
+  if (list.length) fitRoute();
   else render();
 }
 function hash(wind = true) {
@@ -843,10 +950,16 @@ function showSaved() {
     open.textContent = s.name;
     open.onclick = () => openHash(s.hash);
     del.textContent = "✕";
+    del.className = "x";
     del.setAttribute("aria-label", `${s.name} löschen`);
     del.onclick = () => {
+      const before = store.get("strecken");
       store.set("strecken", JSON.stringify(savedRoutes().filter((_, k) => k !== i)));
       showSaved();
+      Panel.toast(`„${s.name}“ gelöscht`, () => {
+        store.set("strecken", before);
+        showSaved();
+      });
     };
     li.append(open, del);
     return li;
@@ -924,7 +1037,8 @@ async function openFile(file) {
     store.set("luftraumdatei", `${now}\n${found.airspace}`);
     if (store.get("luftraumdatei")?.startsWith(`${now}\n`) !== true)
       $("air-text").textContent += " Der Browser konnte die Datei nicht speichern, lade sie beim nächsten Mal wieder.";
-    $("air").open = true;
+    if (!map.hasLayer(airLayer)) airLayer.addTo(map);
+    Panel.open("tab-map");
     render();
   } catch (e) {
     showError(e instanceof SyntaxError || e instanceof TypeError ? "Die Datei ist beschädigt oder unvollständig." : e.message);

@@ -2,7 +2,8 @@
 <html lang="de">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0c2f4a">
 <title>ParaMAP – Gratis-Karte für Gleitschirmflieger</title>
 <meta name="description" content="Strecke anklicken und sehen, wie hoch du abfliegen musst, um über den nächsten Berg zu kommen. Gratis und ohne Anmeldung.">
 <script>
@@ -11,50 +12,60 @@
   toMap();
   addEventListener("hashchange", toMap);
 </script>
-<link rel="stylesheet" href="seiten.css">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="farben.css?v=10">
+<link rel="stylesheet" href="seiten.css?v=10">
 </head>
 <body>
-<header class="wrap top"><a class="brand" href="index.html">Para<span>MAP</span></a></header>
-<main>
-  <div class="wrap intro">
+<div class="hero">
+  <picture>
+    <source media="(max-width: 760px)" srcset="bilder/flug-hoch.webp" width="860" height="1400">
+    <img src="bilder/flug-breit.webp" width="2200" height="1240" alt="Ein Gleitschirm fliegt auf das Kitzsteinhorn zu, dahinter die Gipfel der Hohen Tauern">
+  </picture>
+  <header class="wrap top"><a class="brand" href="index.html"><img src="icon.svg" width="34" height="34" alt="">Para<span>MAP</span></a></header>
+  <main class="wrap intro">
     <h1>Kommst du über den nächsten Berg?</h1>
-    <p>Klick deine Strecke auf die Karte und sieh sofort, wie hoch du dafür abfliegen musst. Für Gleitschirmflieger, gratis und ohne Anmeldung.</p>
+    <p>Setz deine Strecke auf die Karte und sieh sofort, wie hoch du dafür abfliegen musst. Gratis und ohne Anmeldung.</p>
+    <p class="go"><a class="button" href="karte.html">Karte öffnen</a>
+      <a class="button light" href="karte.html#p=47.33818,12.91115;47.32936,12.73762;47.23244,12.77082">Beispiel ansehen</a></p>
+  </main>
+</div>
+<p class="wrap credit">Das Bild stammt aus dem 3D-Flug der Karte. Gelände: <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md">Terrain Tiles</a>,
+  Luftbild: <a href="https://basemap.at">basemap.at</a> (CC BY 4.0).
+  Beim Öffnen lädt die Karte Daten von <a href="datenschutz.html#kartendienste">externen Kartendiensten</a>.</p>
+
+<section class="wrap">
+  <h2>So geht’s</h2>
+  <ol class="steps">
+    <li><h3>Punkte setzen</h3><p>Klick oder tipp auf Start, Wendepunkte und Ziel. Die Karte verbindet sie zu einer Strecke.</p></li>
+    <li><h3>Gleitzahl eintragen</h3><p>Dazu die Reserve, die du über dem Gelände willst. Den Wind holt die Karte aus der Vorhersage.</p></li>
+    <li><h3>Höhe ablesen</h3><p>Die grüne Linie im Höhenprofil zeigt, wie hoch du bei jedem Punkt mindestens wegfliegen musst.</p></li>
+  </ol>
+  <div class="shots">
+    <img class="pc" src="bilder/karte-pc.webp" width="1600" height="1000" loading="lazy" alt="Die Karte am PC: links das Ergebnis mit den Punkten, rechts die Strecke, darunter das Höhenprofil">
+    <img class="phone" src="bilder/karte-handy.webp" width="585" height="1119" loading="lazy" alt="Dieselbe Strecke am Handy, das Bedienfeld liegt als Leiste unten">
   </div>
-  <a class="open-map" href="karte.html">
-    <picture>
-      <source media="(max-width: 760px)" srcset="bilder/karte-schmal.webp" width="860" height="1280">
-      <img src="bilder/karte-breit.webp" width="2000" height="1013" alt="Karte mit einer Strecke vom Hundstein über die Schmittenhöhe zum Imbachhorn, darunter das Höhenprofil mit der nötigen Abflughöhe">
-    </picture>
-    <span class="button">Karte öffnen</span>
-  </a>
-  <p class="wrap credit">Höhen: <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md">Terrain Tiles</a>,
-    Gipfel: © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>, <a href="https://overturemaps.org">Overture Maps</a>.
-    Beim Öffnen lädt die Karte Daten von <a href="datenschutz.html#kartendienste">externen Kartendiensten</a>.</p>
+  <p class="credit">Höhen: <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md">Terrain Tiles</a>,
+    Gipfel: © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>, <a href="https://overturemaps.org">Overture Maps</a></p>
+</section>
 
-  <section class="wrap">
-    <h2>So geht’s</h2>
-    <ol class="steps">
-      <li><h3>Punkte setzen</h3><p>Klick auf Start, Wendepunkte und Ziel. Die Karte verbindet sie zu einer Strecke.</p></li>
-      <li><h3>Gleitzahl eintragen</h3><p>Gib die Gleitzahl deines Schirms ein und wie viel Reserve du über dem Gelände willst.</p></li>
-      <li><h3>Höhe ablesen</h3><p>Die grüne Linie im Höhenprofil zeigt, wie hoch du bei jedem Punkt mindestens wegfliegen musst.</p></li>
-    </ol>
-  </section>
-
-  <section class="wrap flight">
+<section class="band">
+  <div class="wrap flight">
     <div>
-      <img src="bilder/flug-3d.webp" width="960" height="600" loading="lazy" alt="3D-Flug auf das Kitzsteinhorn zu, mit Gipfelnamen, Höhe und Flugzeit">
+      <h2>Flieg sie vorher in 3D ab</h2>
+      <p>Ein Knopfdruck, und du fliegst deine Strecke durch das echte Gelände, mit den Namen der Gipfel rundherum und dem Sonnenstand zur Flugzeit. Du kannst auch selbst lenken.</p>
+    </div>
+    <div>
+      <img src="bilder/flug-3d.webp" width="1280" height="800" loading="lazy" alt="3D-Flug vom Hundstein Richtung Schmittenhöhe, mit Gipfelnamen, Höhe und Flugzeit">
       <p class="credit">Gelände: <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md">Terrain Tiles</a>,
         Luftbild: <a href="https://basemap.at">basemap.at</a> (CC BY 4.0),
         Gipfel: © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>, <a href="https://overturemaps.org">Overture Maps</a></p>
     </div>
-    <div>
-      <h2>Flieg sie vorher in 3D ab</h2>
-      <p>Der grüne Knopf neben der Karte startet deine Strecke als Flug durch das echte Gelände, mit den Namen der Gipfel rundherum. Du kannst auch selbst lenken.</p>
-    </div>
-  </section>
+  </div>
+</section>
 
-  <section class="wrap">
-    <h2>Das kann die Karte noch</h2>
+<section class="wrap">
+  <h2>Das kann die Karte noch</h2>
     <dl class="more">
       <div><dt>Wind</dt><dd>Vorhersage als Farbfläche, vom Boden bis 5.000 m</dd></div>
       <div><dt>Thermik und Flugwege</dt><dd>wo es oft steigt und wo viele fliegen</dd></div>
@@ -72,7 +83,6 @@
     </div>
     <p class="again"><a class="button" href="karte.html">Karte öffnen</a></p>
   </div>
-</main>
 <footer><div class="wrap"><span>Privates Projekt, gratis und ohne Werbung</span>
   <a href="impressum.html">Impressum</a> <a href="datenschutz.html">Datenschutz</a></div></footer>
 </body>
