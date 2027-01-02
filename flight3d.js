@@ -198,7 +198,6 @@
       gl_FragColor = vec4(mix(color, haze, fog), 1.0);
       #include <colorspace_fragment>
     }`;
-  let lastStart = null; // zuletzt gewählte Startzeit: { from: Zeit aus der Planung, ms }
 
   // ---- Ansicht ----
   const PAGE = `
@@ -210,7 +209,7 @@
       <p><b>Was stimmt:</b> Gelände, Gipfel, Flughöhe und Erdkrümmung sind im Maßstab 1:1, nichts ist überhöht. In Österreich weichen Gipfel im Gelände meist nur rund 2 m von der Karte ab, in 9 von 10 Fällen unter 9 m.</p>
       <p><b>Gröber im Ausland und direkt an der Grenze:</b> Dort sind Gipfel im Gelände typisch 35 m zu niedrig, manche über 85 m. Plan dort mehr Reserve ein. Die Zahl am Gipfelnamen ist die Höhe aus OpenStreetMap.</p>
       <p><b>Sonne:</b> Der Stand stimmt auf wenige Hundertstel Grad. Bergschatten sind bis rund 13 km um dich mit 26 m Raster gerechnet, bis rund 50 km gröber, weiter weg gar nicht. Die Farben des Lichts sind nachempfunden. Die Schatten, die schon im Luftbild sind, bleiben sichtbar.</p>
-      <p><b>Was fehlt:</b> Thermik, Auf- und Abwinde, Wolken, Schnee, Lufträume, Seilbahnen, Leitungen, Bäume und Häuser. Geflogen wird mit Gleitzahl, Geschwindigkeit und Wind aus der Planung. Reicht die Höhe nicht, steigst du am Punkt mit dem dort eingestellten Steigwert. Ob es dort wirklich trägt, weiß die Ansicht nicht.</p>
+      <p><b>Was fehlt:</b> Thermik, Auf- und Abwinde, Wolken, Schnee, Lufträume, Seilbahnen, Leitungen, Bäume und Häuser. Der Wind kommt aus der Vorhersage für Ort, Höhe und Uhrzeit, wenn du in der Planung nichts anderes wählst. Talwind, Lee und Turbulenzen trifft sie oft nicht, und beim Steigen wirst du hier nicht versetzt. Reicht die Höhe nicht, steigst du am Punkt mit dem dort eingestellten Steigwert. Ob es dort wirklich trägt, weiß die Ansicht nicht.</p>
       <p><b>Bedienung:</b> Ziehen zum Umschauen, Mausrad oder zwei Finger zum Zoomen, Doppelklick schaut wieder nach vorn. Leertaste hält an, L wechselt zwischen Luftbild und Farbrelief. Beim Selbstfliegen lenkst du mit den Pfeiltasten, ↑ steigt, ↓ sinkt schneller.</p>
       <p>Nur zum Anschauen und Planen, nicht zum Navigieren.</p>
     </div>
@@ -220,7 +219,7 @@
       <label>um <output class="sun-time"></output></label>
       <input class="sun-slide" type="range" min="0" max="1435" step="5" aria-label="Startzeit">
       <p class="sun-text"></p>
-      <p>Die Uhr läuft beim Fliegen mit. Das Luftbild ist ein Foto mit eigenen Schatten, am klarsten siehst du die Sonne im Farbrelief.</p>
+      <p>Mit der Startzeit ändert sich auch der Wind. Die Uhr läuft beim Fliegen mit. Das Luftbild ist ein Foto mit eigenen Schatten, am klarsten siehst du die Sonne im Farbrelief.</p>
     </div>
     <div class="styles" role="group" aria-label="Darstellung des Geländes">
       <button type="button" data-style="foto" title="Taste L wechselt">Luftbild</button>
@@ -249,8 +248,10 @@
       Gipfel: © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>, <a href="https://overturemaps.org" target="_blank" rel="noopener">Overture Maps</a></div>`;
 
   // stops: [{lat, lng, name, ground}], legs und plan wie in app.js (plan ist null bei nur einem Punkt).
-  // when: Startzeit als Ortszeit "2027-07-01T13:00". speed und climb in m/s, wind: { from: Grad, speed: m/s }.
-  async function open({ stops, legs, plan, start, ratio, reserve, speed, climb, wind, store, when }) {
+  // when: Startzeit als Ortszeit "2027-07-01T13:00". speed und climb in m/s.
+  // air: Wind nach Ort, Höhe und Zeit wie in loadAir() in app.js.
+  // restart(when) rechnet die Strecke für eine andere Startzeit neu und liefert dieselben Angaben, oder { problem }.
+  async function open({ stops, legs, plan, start, ratio, reserve, speed, climb, air, store, when, restart }) {
     await loadThree();
     const T = root.THREE;
     const box = document.createElement("div");
@@ -329,7 +330,7 @@
     };
     const sun = {
       on: store.get("flug-sonne") !== "aus",
-      start: lastStart && lastStart.from === when ? lastStart.ms : Sun.moment(when || ""),
+      start: Sun.moment(when || ""),
       altitude: 0, azimuth: 0, dir: new T.Vector3(0, 1, 0), dirty: true, shaded: false, drawn: 0,
     };
     if (Number.isNaN(sun.start)) sun.start = Sun.moment(`${Sun.local(Date.now()).slice(0, 10)}T13:00`);
@@ -655,7 +656,7 @@
     }
 
     // ---- Strecke ----
-    const flight = plan && Geo.flight(plan.legs, start, { ratio, speed, climb });
+    let flight = plan && plan.flight;
     const total = plan ? plan.legs[plan.legs.length - 1].base + plan.legs[plan.legs.length - 1].dist : 0;
     function onRoute(leg, d) {
       const l = plan.legs[leg], f = l.dist > 0 ? (d - l.base) / l.dist : 0, a = stops[leg], b = stops[leg + 1];
@@ -666,16 +667,20 @@
       return Math.atan2(y, b.lat - a.lat);
     }
     const pins = []; // Wegpunkte mit Namen
-    const extras = []; // was beim Schließen freizugeben ist
+    const extras = [], lines = []; // was beim Schließen freizugeben ist, und was davon in der Szene liegt
     function addLine(points, color, Kind = T.Line) {
       const g = new T.BufferGeometry().setFromPoints(points);
       const m = new T.LineBasicMaterial({ color });
       const l = new Kind(g, m);
       l.frustumCulled = false;
       scene.add(l);
+      lines.push(l);
       extras.push(g, m);
     }
-    if (flight) {
+    function drawRoute() {
+      lines.splice(0).forEach((l) => scene.remove(l));
+      extras.splice(0).forEach((o) => o.dispose());
+      pins.length = 0;
       const path = [], wall = [], band = [];
       for (const p of flight.parts) {
         if (p.kind === "climb") {
@@ -683,13 +688,13 @@
           path.push(place(q.lat, q.lng, p.h0), place(q.lat, q.lng, p.h1));
           continue;
         }
-        const track = legs[p.leg].track, len = p.d1 - p.d0 || 1;
+        const track = legs[p.leg].track;
         const every = Math.max(1, Math.floor(80 / (track[1]?.d || 80)));
         const dir = bearing(stops[p.leg], stops[p.leg + 1]);
         let last = null;
         track.forEach((q, k) => {
           if (k % every && k !== track.length - 1) return;
-          const pos = onRoute(p.leg, p.d0 + q.d), h = p.h0 + ((p.h1 - p.h0) * q.d) / len;
+          const pos = onRoute(p.leg, p.d0 + q.d), h = p.h[k];
           const ax = axes(pos.lat, pos.lng);
           const side = ax.east.multiplyScalar(Math.cos(dir) * 0.8).addScaledVector(ax.north, -Math.sin(dir) * 0.8);
           const top = place(pos.lat, pos.lng, h);
@@ -710,6 +715,7 @@
         const mesh = new T.Mesh(g, m);
         mesh.frustumCulled = false;
         scene.add(mesh);
+        lines.push(mesh);
         extras.push(g, m);
       }
       const posts = [];
@@ -721,6 +727,7 @@
       });
       addLine(posts, 0xff4f9a, T.LineSegments);
     }
+    if (flight) drawRoute();
 
     // ---- Schirm für die Ansicht von hinten ----
     const glider = new T.Group();
@@ -986,8 +993,24 @@
       if (Number.isNaN(ms)) return;
       sun.start = ms;
       sun.dirty = true;
-      lastStart = { from: when, ms };
       showSun();
+      clearTimeout(waiting);
+      waiting = setTimeout(replan, 400);
+    }
+    // Andere Startzeit, anderer Wind: die Strecke neu rechnen und neu zeichnen.
+    let waiting = 0, asked = 0, problem = "";
+    async function replan() {
+      const mine = ++asked, next = await restart(Sun.local(sun.start)).catch((e) => ({ problem: e.message }));
+      if (closed || mine !== asked) return;
+      problem = next.problem ?? "";
+      if (problem) return;
+      air = next.air;
+      if (!flight) return;
+      const done = state.t / flight.time; // an derselben Stelle weiterfliegen
+      ({ legs, plan } = next);
+      flight = plan.flight;
+      state.t = done * flight.time;
+      drawRoute();
     }
     $(".sun-on").onchange = (e) => {
       sun.on = e.target.checked;
@@ -1105,13 +1128,18 @@
     }
 
     // ---- Ablauf ----
+    const windHere = () => air.wind((air.near ?? air.spot)(state), state.h, state.clock);
     function move(dt) {
       const run = state.playing ? dt * state.rate : 0;
       if (!state.free) {
         state.clock = state.t = Math.min(flight.time, state.t + run);
-        const f = Geo.flightAt(flight, state.t), pos = onRoute(f.leg, f.d);
+        const f = Geo.flightAt(flight, legs, state.t), pos = onRoute(f.leg, f.d);
         Object.assign(state, { lat: pos.lat, lng: pos.lng, h: f.h, flown: f.d, leg: f.leg, kind: f.kind, bank: 0 });
-        const turnTo = bearing(stops[f.leg], stops[f.leg + 1]) - state.heading;
+        // Gegen den Seitenwind hält der Schirm vor: Er schaut nicht genau dorthin, wohin er fliegt.
+        const course = bearing(stops[f.leg], stops[f.leg + 1]), w = windHere();
+        const cross = w.speed * Math.sin(w.from * RAD - course);
+        const turnTo = course + Math.asin(clamp(cross / speed, -1, 1)) - state.heading;
+        state.ground = f.kind === "climb" ? null : plan && Task.overGround(course / RAD, { ratio, speed, wind: w });
         state.heading += Math.atan2(Math.sin(turnTo), Math.cos(turnTo)) * (1 - Math.exp(-dt * 2.5));
         if (state.playing && state.t >= flight.time) play(false);
         return;
@@ -1122,9 +1150,12 @@
       state.clock += run;
       state.heading += state.bank * 0.9 * dt; // bewusst nicht mit dem Zeitraffer, sonst ist es nicht lenkbar
       // Der Schirm fliegt geradeaus durch die Luft, der Wind versetzt ihn.
-      const from = wind.from * RAD;
+      air.follow(state);
+      const wind = windHere(), from = wind.from * RAD;
       const north = (speed * Math.cos(state.heading) - wind.speed * Math.cos(from)) * run;
       const east = (speed * Math.sin(state.heading) - wind.speed * Math.sin(from)) * run;
+      const over = Math.hypot(north, east) / run;
+      state.ground = { speed: over, ratio: (ratio * over) / speed };
       state.lat += north / R / RAD;
       state.lng += east / (R * Math.cos(state.lat * RAD)) / RAD;
       state.h += ((keys.up ? 3 : 0) - (keys.down ? 4 : 0) - speed / ratio) * run;
@@ -1193,7 +1224,11 @@
       const points = ["N", "NO", "O", "SO", "S", "SW", "W", "NW"];
       const compass = (a) => points[mod(Math.round(a / (Math.PI / 4)), 8)];
       row("Blick", compass(state.heading + state.yaw));
-      row("Uhrzeit", sun.on ? Sun.local(sun.start + state.clock * 1000).slice(11) : null);
+      const w = windHere();
+      row("Wind", air.calm ? null : `${num(w.speed * 3.6)} km/h aus ${compass(w.from * RAD)}`);
+      row("Tempo", state.ground ? `${num(state.ground.speed * 3.6)} km/h über Grund` : null);
+      row("Gleitzahl", state.ground && !air.calm ? `${num(state.ground.ratio, 1)} über Grund` : null);
+      row("Uhrzeit", Sun.local(sun.start + state.clock * 1000).slice(11));
       row("Sonne", !sun.on ? null : sun.altitude < -0.3 ? "untergegangen"
         : `${compass(sun.azimuth * RAD)}, ${num(Math.max(0, sun.altitude))}° hoch${sun.shaded ? ", verdeckt" : ""}`);
       if (flight) {
@@ -1207,6 +1242,7 @@
       const notes = [];
       if (state.landed) notes.push("Gelandet. Mit „Weiter“ geht es 100 m höher weiter.");
       else if (!state.free && state.kind === "climb") notes.push("Hier fehlt Höhe: Du steigst mit angenommenen " + num(climb, 1) + " m/s.");
+      if (problem) notes.push(`Für die neue Startzeit geht es nicht: ${problem} Du siehst weiter den Flug von vorher.`);
       if (!austrian && style === "foto") notes.push("Das Luftbild gibt es nur für Österreich, hier siehst du das Farbrelief.");
       if (!austrian) notes.push("Gelände im Ausland gröber: Gipfel sind hier oft 35 m zu niedrig, manche über 85 m.");
       const text = notes.join(" ");
