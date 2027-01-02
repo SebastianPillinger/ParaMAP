@@ -1,6 +1,6 @@
 // Windkarte: Farbfläche und Pfeile aus der Vorhersage, mit Reglern für Höhe und Zeit. Gerechnet wird in wind.js.
 // windLayer({ store, when, below }) liefert eine Leaflet-Ebene. when() nennt die gewünschte Startzeit in ms,
-// unter dem Element below stehen die Regler am Handy.
+// im Element below stehen die Regler am Handy (phone: MediaQueryList).
 (function (root) {
   const ALPHA = 150, MAX_FIELDS = 26; // Felder im Speicher, je rund 2,5 MB
   const el = (tag, props = {}, ...children) => {
@@ -184,7 +184,7 @@
     onAdd(map) {
       L.GridLayer.prototype.onAdd.call(this, map);
       // Am Handy ist auf der Karte kein Platz: Die Regler kommen darunter.
-      this.dock(window.innerWidth <= 700 ? null : map);
+      this.dock();
       map.on("mousemove", this.hover, this);
       this.start();
     },
@@ -196,7 +196,7 @@
     },
   });
 
-  root.windLayer = ({ store, when, below }) => {
+  root.windLayer = ({ store, when, below, phone }) => {
     const layer = new WindLayer();
     const model = el("select", { ariaLabel: "Wettermodell" },
       ...Object.entries(Wind.MODELS).map(([value, m]) => el("option", { value, textContent: m.title })));
@@ -220,8 +220,9 @@
       legend, scale, here, status);
     const corner = new L.Control({ position: "bottomleft" });
     corner.onAdd = () => box;
-    layer.dock = (map) => (map ? corner.addTo(map) : below.after(box));
+    layer.dock = () => (phone.matches ? below.append(box) : corner.addTo(layer._map));
     layer.undock = () => { corner.remove(); box.remove(); };
+    phone.addEventListener("change", () => { if (layer._map) { layer.undock(); layer.dock(); } });
     L.DomEvent.disableClickPropagation(box);
     L.DomEvent.disableScrollPropagation(box);
 

@@ -4,35 +4,40 @@
 #flight .gl { touch-action: none; cursor: grab; outline: none; }
 #flight .gl:active { cursor: grabbing; }
 #flight .names { pointer-events: none; }
-#flight .hud { position: absolute; left: 12px; top: 12px; padding: 10px 14px; border-radius: 8px; background: #14202bd0; pointer-events: none;
+#flight .hud { position: absolute; left: 12px; top: 12px; padding: 10px 14px; border-radius: 14px; background: #0c2f4ad9; pointer-events: none;
   font-variant-numeric: tabular-nums; max-width: 270px; }
-#flight .hud dl { grid-template-columns: auto auto; gap: 1px 16px; margin: 0; }
+#flight .hud dl { display: grid; grid-template-columns: auto auto; gap: 1px 16px; margin: 0; }
+#flight .hud dd { margin: 0; text-align: right; font-weight: 600; }
 #flight .hud dt { color: #c3d0db; }
 #flight .hud .big { font-size: 22px; align-self: center; }
 #flight .hud .low { color: #ffb4a8; }
 #flight .note { margin: 8px 0 0; font-size: 13px; color: #ffdf9e; }
 #flight .note:empty { display: none; }
-#flight .close { position: absolute; right: 12px; top: 12px; }
-#flight .styles { position: absolute; right: 190px; top: 12px; display: flex; }
-#flight .styles button { background: #14202bd0; }
-#flight .styles button:first-child { border-radius: 6px 0 0 6px; }
-#flight .styles button:last-child { border-radius: 0 6px 6px 0; border-left: 0; }
-#flight .styles [aria-pressed="true"] { background: #f4f6f8; color: #14202b; font-weight: 600; }
-#flight .bar { position: absolute; left: 12px; right: 12px; bottom: 26px; padding: 8px 12px; border-radius: 8px; background: #14202bd0;
+#flight .close { position: absolute; right: 12px; top: 12px; background: #fff; color: #08568f; }
+#flight .close:hover { background: #dceefb; }
+#flight .hud .more { display: none; }
+#flight .styles { position: absolute; right: 180px; top: 12px; display: flex; padding: 3px; border-radius: 12px; background: #0c2f4ad9; }
+#flight .styles button { min-height: 36px; background: none; }
+#flight .styles [aria-pressed="true"] { background: #fff; color: #12293b; }
+#flight .bar { position: absolute; left: 12px; right: 12px; bottom: 26px; padding: 8px 12px; border-radius: 14px; background: #0c2f4ad9;
   display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
-#flight .bar input[type="range"] { flex: 1 1 200px; min-width: 120px; accent-color: #57c98a; }
-#flight button, #flight select { min-height: 36px; padding: 6px 12px; font: inherit; color: #fff; background: #2b3b49; border: 1px solid #6c7f8f; border-radius: 6px; }
-#flight .play { min-width: 92px; background: #1d7a46; border-color: #57c98a; font-weight: 600; }
+#flight .bar input[type="range"] { flex: 1 1 200px; min-width: 120px; accent-color: #6bbcf5; }
+#flight button, #flight select { min-height: 42px; padding: 6px 12px; font: inherit; color: #fff; background: #ffffff1f; border: 0; border-radius: 10px; font-weight: 600; }
+#flight button:hover { background: #ffffff38; }
+#flight select option { color: #12293b; }
+#flight [aria-expanded="true"] { background: #fff; color: #12293b; }
+#flight .play { min-width: 104px; background: #2b93dd; color: #fff; }
+#flight .play:hover { background: #49a7ea; }
 #flight .steer { position: absolute; right: 12px; bottom: 120px; display: grid; grid-template-columns: repeat(3, 52px); gap: 6px; }
-#flight .steer button { height: 52px; padding: 0; font-size: 20px; touch-action: none; }
+#flight .steer button { background: #0c2f4ad9; height: 52px; padding: 0; font-size: 20px; touch-action: none; }
 #flight [data-key="up"] { grid-column: 2; }
 #flight [data-key="left"] { grid-column: 1; }
 #flight [hidden] { display: none; }
 #flight .credit { position: absolute; right: 12px; bottom: 5px; left: 12px; text-align: right; font-size: 11px; color: #fff; text-shadow: 0 0 3px #000, 0 0 3px #000; }
 #flight .credit a { color: inherit; }
 #flight .about { position: absolute; right: 12px; top: 58px; width: min(360px, calc(100vw - 24px)); max-height: calc(100vh - 220px); overflow: auto;
-  padding: 12px 16px; border-radius: 8px; background: #14202bf0; font-size: 14px; user-select: text; -webkit-user-select: text; }
-#flight .sunbox { position: absolute; right: 12px; width: min(340px, calc(100vw - 24px)); padding: 12px 16px; border-radius: 8px; background: #14202bf0; font-size: 14px; }
+  padding: 12px 16px; border-radius: 14px; background: #0c2f4af5; font-size: 14px; user-select: text; -webkit-user-select: text; }
+#flight .sunbox { position: absolute; right: 12px; width: min(340px, calc(100vw - 24px)); padding: 12px 16px; border-radius: 14px; background: #0c2f4af5; font-size: 14px; }
 #flight .sunbox label { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
 #flight .sunbox label:first-child { justify-content: flex-start; font-weight: 600; }
 #flight .sunbox input[type="date"] { font: inherit; padding: 4px 6px; border-radius: 4px; border: 1px solid #6c7f8f; }
@@ -40,16 +45,23 @@
 #flight .sunbox output { font-size: 18px; font-weight: 600; font-variant-numeric: tabular-nums; }
 #flight .sunbox p { margin: 8px 0 0; }
 #flight .about p { margin: 0 0 8px; }
-#flight .loading { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); margin: 0; padding: 10px 16px; border-radius: 8px; background: #14202bd0; }
+#flight .loading { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); margin: 0; padding: 10px 16px; border-radius: 14px; background: #0c2f4ad9; }
 #flight :focus-visible { outline: 2px solid #ffdf9e; outline-offset: 1px; }
-@media (max-width: 700px) {
-  #flight .hud { padding: 7px 10px; font-size: 13px; max-width: 225px; }
-  #flight .hud .big { font-size: 17px; }
-  #flight .styles { right: 12px; top: 56px; }
-  #flight .styles button { padding: 4px 8px; font-size: 13px; }
-  #flight .about { top: 100px; }
-  #flight .bar { bottom: 42px; gap: 6px; padding: 6px 8px; }
-  #flight .bar button, #flight .bar select { padding: 4px 8px; font-size: 13px; }
-  #flight .bar input[type="range"] { flex-basis: 100%; }
-  #flight .steer { bottom: 180px; }
+@media (max-width: 760px) {
+  #flight .hud { left: 10px; top: calc(10px + env(safe-area-inset-top)); padding: 9px 12px; font-size: 13px; max-width: 200px; }
+  #flight .hud .big { font-size: 18px; }
+  #flight .hud.short [data-main="false"] { display: none; }
+  #flight .hud .more { display: block; min-height: 34px; margin: 4px 0 -4px -12px; padding: 4px 12px; font-size: 13px; color: #a9d8fb; background: none; pointer-events: auto; }
+  #flight .close { right: 10px; top: calc(10px + env(safe-area-inset-top)); padding: 6px 12px; font-size: 14px; }
+  #flight .styles { right: 10px; top: calc(62px + env(safe-area-inset-top)); }
+  #flight .styles button { padding: 4px 9px; font-size: 13px; }
+  #flight .about { top: 112px; max-height: calc(100vh - 320px); }
+  #flight .credit { bottom: calc(6px + env(safe-area-inset-bottom)); font-size: 10px; }
+  #flight .bar { left: 8px; right: 8px; bottom: calc(38px + env(safe-area-inset-bottom)); gap: 8px; padding: 8px; }
+  #flight .bar input[type="range"] { flex: 1 1 0; min-width: 130px; }
+  #flight .play { min-width: 96px; }
+  #flight .bar select { font-size: 16px; padding: 6px; }
+  #flight .mode, #flight .view, #flight .sun, #flight .info { flex: 1 1 auto; padding: 4px 8px; font-size: 13px; }
+  #flight .steer { bottom: calc(168px + env(safe-area-inset-bottom)); grid-template-columns: repeat(3, 58px); }
+  #flight .steer button { height: 58px; }
 }

@@ -1,0 +1,9 @@
+/* Farben und Grundformen für alle Seiten: Abendblau, Himmel, Schirm-Magenta. Grün, Gelb und Rot sind nur für Ergebnisse da. */
+:root {
+  --night: #0c2f4a; --ink: #12293b; --soft: #4d6475; --line: #d5e2ec; --mist: #eef5fa; --paper: #fff;
+  --sky: #0b6fb8; --sky-dark: #08568f; --sky-pale: #dceefb;
+  --route: #c2185b;
+  --go: #1d7a46; --go-pale: #e6f5ec; --sun: #f2b632; --sun-pale: #fff5dc; --stop: #b3261e; --stop-pale: #fdecea;
+  --round: 14px; --round-small: 10px;
+  --lift: 0 2px 6px #0c2f4a26, 0 8px 24px #0c2f4a24;
+}

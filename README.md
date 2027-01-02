@@ -10,24 +10,26 @@ Die Startseite erklärt alles kurz, die Karte selbst liegt in `karte.html`. Alte
 
 Oder das Repository herunterladen und `index.html` im Browser öffnen. Es braucht keine Installation, aber eine Internetverbindung.
 
+Das Bedienfeld hat vier Bereiche: **Strecke** (Ergebnis und Punkte), **Flugdaten** (Schirm, Reserve, Abflug, Wind), **Karte** (Kartenbild und alles, was sich einblenden lässt) und **Sichern & teilen**. Am PC steht es links neben der Karte, am Handy liegt es als Leiste unten und lässt sich hochziehen.
+
 - **Klick** auf die Karte setzt einen Punkt, **Ziehen** verschiebt ihn.
 - **Zwischenpunkt:** auf die Linie klicken oder das Plus in der Mitte eines Abschnitts an die gewünschte Stelle ziehen. Die folgenden Punkte bleiben erhalten.
 - Die Geländehöhe wird automatisch geladen. Du kannst sie überschreiben, zum Beispiel mit deiner Flughöhe.
 - **Streckenplanung:** Für jeden Abschnitt steht da, wie hoch du mindestens abfliegen musst, um über dem nächsten Punkt mit deiner Reserve anzukommen, auch wenn ein Berg dazwischen liegt. Das Höhenprofil zeigt diesen Flugweg grün und deinen Gleitweg ab Start blau.
 - **Wind in der Gleitrechnung:** Mit der Abflugzeit holt die Karte von selbst die Windvorhersage entlang der Strecke. Gleitzahl, Abflughöhen und Flugzeit rechnen an jeder Stelle mit dem Wind, der dort in deiner Flughöhe zu der Uhrzeit weht, zu der du vorbeikommst. Möglich ist das für rund eine Woche im Voraus. Du kannst den Wind auch selbst eintragen oder ohne Wind rechnen.
-- **Windkarte:** Der Knopf „Wind auf der Karte zeigen“ legt die Vorhersage als Farbfläche mit Pfeilen über die Karte. Höhe (am Boden oder 100 bis 5.000 m über dem Meer) und Zeit stellst du mit Reglern ein, das Modell wählst du aus: ICON-D2 (rund 2 km, 2 Tage, stündlich, Mitteleuropa) oder ECMWF IFS (25 km, 6 Tage, alle 3 Stunden, Europa). Schraffiert ist, wo das Gelände im Modell höher liegt als die gewählte Höhe. Nur auf der Webseite, beim ersten Mal werden rund 9 MB geladen.
+- **Windkarte:** Der Schalter „Windvorhersage“ im Bereich „Karte“ legt die Vorhersage als Farbfläche mit Pfeilen über die Karte. Höhe (am Boden oder 100 bis 5.000 m über dem Meer) und Zeit stellst du mit Reglern ein, das Modell wählst du aus: ICON-D2 (rund 2 km, 2 Tage, stündlich, Mitteleuropa) oder ECMWF IFS (25 km, 6 Tage, alle 3 Stunden, Europa). Schraffiert ist, wo das Gelände im Modell höher liegt als die gewählte Höhe. Nur auf der Webseite, beim ersten Mal werden rund 9 MB geladen.
 - **Wertung:** freie Strecke, flaches Dreieck oder FAI-Dreieck mit Punkten nach den Regeln des [World XContest](https://www.xcontest.org/world/en/rules/). Grüne Bereiche zeigen, wo der dritte Wendepunkt ein FAI-Dreieck ergibt.
 - **Zylinder:** Wendepunkte mit Radius und kürzestem Weg, wie bei Wettkampfaufgaben.
 - **Lufträume:** eine OpenAir-Datei laden, für Österreich gratis bei [Austro Control](https://www.austrocontrol.at/piloten/vor_dem_flug/aim_produkte/luftraumstruktur). Sie erscheinen auf der Karte und im Höhenprofil, mit Warnung, wenn die geplante Strecke hineinführt. Die Datei bleibt im Browser. Flugflächen gelten bei Normaldruck.
 - **Start- und Landeplätze** aus OpenStreetMap für den Kartenausschnitt laden.
 - **Speichern und teilen:** im Browser, als Link, als CUP, GPX oder XCTSK und als QR-Code für XCTrack. Dieselben Dateien lassen sich öffnen, auch per Ziehen auf die Seite.
 - Gleitzahl (Vorgabe 8) und Reserve (Vorgabe 100 m) sind frei wählbar.
-- Rechts oben schaltest du die Darstellung um und blendest Gipfelnamen sowie Orte und Straßen ein oder aus. Luftbild, Geländerelief, Orte und Straßen gibt es nur für Österreich, Gipfelnamen für die Alpen.
+- Im Bereich „Karte“ wählst du das Kartenbild und blendest Gipfelnamen sowie Orte und Straßen ein oder aus. Luftbild, Geländerelief, Orte und Straßen gibt es nur für Österreich, Gipfelnamen für die Alpen.
 - **Thermik** und **typische Flugwege** lassen sich dort ebenfalls zuschalten und nach Jahres- und Tageszeit filtern (nur auf der Webseite, nicht in der heruntergeladenen Fassung).
 
 ## Strecke in 3D abfliegen
 
-Der grüne Knopf öffnet die geplante Strecke als Flug in 3D, mit echtem Gelände im Maßstab 1:1, Erdkrümmung und den Namen der Gipfel, die von dort wirklich zu sehen sind. Mit nur einem Punkt startest du dort zum freien Flug.
+Der Knopf „Strecke in 3D abfliegen“ (am Handy „3D“) öffnet die geplante Strecke als Flug in 3D, mit echtem Gelände im Maßstab 1:1, Erdkrümmung und den Namen der Gipfel, die von dort wirklich zu sehen sind. Mit nur einem Punkt startest du dort zum freien Flug.
 
 - **Ziehen** schaut sich um, **Mausrad** zoomt, **Doppelklick** schaut wieder nach vorn, **Leertaste** hält an.
 - Oben rechts (oder mit der Taste **L**) wechselst du mitten im Flug zwischen Luftbild und Farbrelief.
@@ -60,7 +62,7 @@ Auf- und Abwinde sind nicht berücksichtigt. Hindernisse wie Seile und Bäume fe
 
 Die Seite steht in keiner Verbindung zu Naviter oder XCTrack und enthält nichts von ihnen. Sie liest und schreibt nur deren veröffentlichte Dateiformate ([CUP und OpenAir](https://github.com/naviter/seeyou_file_formats), [XCTSK](https://xctrack.org/Competition_Interfaces.html)).
 
-- Windvorhersage: [Open-Meteo.com](https://open-meteo.com/) (CC BY 4.0), nur für nicht kommerzielle Nutzung, höchstens 10.000 Abfragen am Tag. Übertragen werden Stützpunkte entlang der Strecke, auf rund 1 km gerundet, und der Flugtag, beim Selbstfliegen auch Orte abseits davon. Mit „selbst eintragen“ oder „ohne Wind rechnen“ wird nichts abgefragt
+- Windvorhersage: [Open-Meteo.com](https://open-meteo.com/) (CC BY 4.0), nur für nicht kommerzielle Nutzung, höchstens 10.000 Abfragen am Tag. Übertragen werden Stützpunkte entlang der Strecke, auf rund 1 km gerundet, und der Flugtag, beim Selbstfliegen auch Orte abseits davon. Mit „Selbst eintragen“ oder „Ohne Wind“ wird nichts abgefragt
 - Windkarte: [Open-Meteo](https://registry.opendata.aws/open-meteo/) über das Open-Data-Programm von AWS (CC BY 4.0), Datenbasis: Deutscher Wetterdienst (ICON-D2, CC BY 4.0) und © ECMWF (IFS, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), auf die gewählte Höhe umgerechnet
 - Leser für die Wetterdateien: [@openmeteo/file-reader](https://github.com/open-meteo/typescript-omfiles) 0.0.21 (GPL-2.0), liegt mit Lizenz in `vendor/openmeteo/` und läuft getrennt vom Rest der Seite
 - Start- und Landeplätze: © OpenStreetMap-Mitwirkende (ODbL), abgefragt über [Overpass API](https://overpass-api.de)
@@ -79,6 +81,10 @@ Die Seite steht in keiner Verbindung zu Naviter oder XCTrack und enthält nichts
 ## Impressum und Datenschutz
 
 Name, Wohnort und Kontakt stehen in `impressum.html` und `datenschutz.html`. Kommt ein neuer externer Dienst dazu oder überträgt die Karte etwas anderes, muss die Tabelle in `datenschutz.html` mitgeändert werden.
+
+## Veröffentlichen
+
+Nach Änderungen an CSS oder JavaScript die Zahl hinter `?v=` in `karte.html`, `index.html`, `impressum.html` und `datenschutz.html` erhöhen. Sonst mischt der Browser bis zu zehn Minuten lang alte und neue Dateien. Farben stehen für alle Seiten in `farben.css`.
 
 ## Tests
 

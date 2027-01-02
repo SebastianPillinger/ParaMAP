@@ -203,7 +203,7 @@
   const PAGE = `
     <canvas class="gl" tabindex="0" aria-label="3D-Ansicht. Ziehen zum Umschauen, Mausrad zum Zoomen."></canvas>
     <canvas class="names"></canvas>
-    <div class="hud"><dl></dl><p class="note" role="status"></p></div>
+    <div class="hud short"><dl></dl><button class="more" type="button" aria-expanded="false">Mehr Werte</button><p class="note" role="status"></p></div>
     <button class="close" type="button">Zurück zur Karte</button>
     <div class="about" hidden>
       <p><b>Was stimmt:</b> Gelände, Gipfel, Flughöhe und Erdkrümmung sind im Maßstab 1:1, nichts ist überhöht. In Österreich weichen Gipfel im Gelände meist nur rund 2 m von der Karte ab, in 9 von 10 Fällen unter 9 m.</p>
@@ -1203,10 +1203,17 @@
     }
 
     const hud = $(".hud dl"), rows = new Map();
+    $(".hud .more").onclick = () => { // nur am Handy zu sehen
+      const short = $(".hud").classList.toggle("short");
+      $(".hud .more").textContent = short ? "Mehr Werte" : "Weniger";
+      $(".hud .more").setAttribute("aria-expanded", String(!short));
+    };
+    const MAIN = ["Höhe", "Über Grund", "Wind", "Nächster", "Entfernung"]; // am Handy immer sichtbar
     function row(key, value, cls = "") {
       if (!rows.has(key)) {
         const dt = document.createElement("dt"), dd = document.createElement("dd");
         dt.textContent = key;
+        dt.dataset.main = dd.dataset.main = MAIN.includes(key);
         hud.append(dt, dd);
         rows.set(key, { dt, dd });
       }
