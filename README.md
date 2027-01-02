@@ -13,6 +13,7 @@ Oder das Repository herunterladen und `index.html` im Browser öffnen. Es brauch
 - Die Geländehöhe wird automatisch geladen. Du kannst sie überschreiben, zum Beispiel mit deiner Flughöhe.
 - **Streckenplanung:** Für jeden Abschnitt steht da, wie hoch du mindestens abfliegen musst, um über dem nächsten Punkt mit deiner Reserve anzukommen, auch wenn ein Berg dazwischen liegt. Das Höhenprofil zeigt diesen Flugweg grün und deinen Gleitweg ab Start blau.
 - **Wind und Tempo:** Wind selbst eintragen oder für Tag und Uhrzeit aus der Vorhersage holen. Gleitzahl, Abflughöhen und Flugzeit rechnen ihn je Abschnitt ein.
+- **Windkarte:** Der Knopf „Wind auf der Karte zeigen“ legt die Vorhersage als Farbfläche mit Pfeilen über die Karte. Höhe (am Boden oder 100 bis 5.000 m über dem Meer) und Zeit stellst du mit Reglern ein, das Modell wählst du aus: ICON-D2 (rund 2 km, 2 Tage, stündlich, Mitteleuropa) oder ECMWF IFS (25 km, 6 Tage, alle 3 Stunden, Europa). Schraffiert ist, wo das Gelände im Modell höher liegt als die gewählte Höhe. Nur auf der Webseite, beim ersten Mal werden rund 9 MB geladen.
 - **Wertung:** freie Strecke, flaches Dreieck oder FAI-Dreieck mit Punkten nach den Regeln des [World XContest](https://www.xcontest.org/world/en/rules/). Grüne Bereiche zeigen, wo der dritte Wendepunkt ein FAI-Dreieck ergibt.
 - **Zylinder:** Wendepunkte mit Radius und kürzestem Weg, wie bei Wettkampfaufgaben.
 - **Lufträume:** eine OpenAir-Datei laden, für Österreich gratis bei [Austro Control](https://www.austrocontrol.at/piloten/vor_dem_flug/aim_produkte/luftraumstruktur). Sie erscheinen auf der Karte und im Höhenprofil, mit Warnung, wenn die geplante Strecke hineinführt. Die Datei bleibt im Browser. Flugflächen gelten bei Normaldruck.
@@ -47,6 +48,8 @@ Gleitzahl = horizontale Länge ÷ Höhenunterschied, Gleitwinkel = arctan(Höhen
 
 Mit Wind: Der Schirm hält gegen den Seitenwind vor. Geschwindigkeit über Grund = √(Eigengeschwindigkeit² − Seitenwind²) ± Längswind, und die Gleitzahl über Grund ändert sich im selben Verhältnis. Es gilt ein Wind für die ganze Strecke, ohne Versatz beim Kreisen.
 
+Windkarte: Zwischen den Druckflächen des Modells wird nach deren vorhergesagter Höhe gemittelt, in Bodennähe mit den Werten in 10 und 180 m (ECMWF: 10 und 100 m) über dem Modellgelände. Das Modellgelände ist glatter als das echte, enge Täler und einzelne Gipfel fehlen darin, und damit auch ihr Wind.
+
 Auf- und Abwinde sind nicht berücksichtigt. Hindernisse wie Seile und Bäume fehlen. Die Karte dient nur zur Planung.
 
 ## Quellen
@@ -54,6 +57,8 @@ Auf- und Abwinde sind nicht berücksichtigt. Hindernisse wie Seile und Bäume fe
 Die Seite steht in keiner Verbindung zu Naviter oder XCTrack und enthält nichts von ihnen. Sie liest und schreibt nur deren veröffentlichte Dateiformate ([CUP und OpenAir](https://github.com/naviter/seeyou_file_formats), [XCTSK](https://xctrack.org/Competition_Interfaces.html)).
 
 - Windvorhersage: [Open-Meteo.com](https://open-meteo.com/) (CC BY 4.0), nur für nicht kommerzielle Nutzung, höchstens 10.000 Abfragen am Tag. Übertragen wird nur die Mitte der Strecke, auf rund 1 km gerundet
+- Windkarte: [Open-Meteo](https://registry.opendata.aws/open-meteo/) über das Open-Data-Programm von AWS (CC BY 4.0), Datenbasis: Deutscher Wetterdienst (ICON-D2, CC BY 4.0) und © ECMWF (IFS, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), auf die gewählte Höhe umgerechnet
+- Leser für die Wetterdateien: [@openmeteo/file-reader](https://github.com/open-meteo/typescript-omfiles) 0.0.21 (GPL-2.0), liegt mit Lizenz in `vendor/openmeteo/` und läuft getrennt vom Rest der Seite
 - Start- und Landeplätze: © OpenStreetMap-Mitwirkende (ODbL), abgefragt über [Overpass API](https://overpass-api.de)
 - [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) 2.0.4 (MIT), liegt in `vendor/`
 - Karte: [OpenTopoMap](https://opentopomap.org) (CC-BY-SA), Daten © [OpenStreetMap](https://www.openstreetmap.org/copyright)-Mitwirkende, SRTM

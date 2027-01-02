@@ -33,6 +33,7 @@
     <ul id="hits" aria-label="Lufträume auf der Strecke"></ul>
   </section>
   <button id="fly" type="button" disabled>Strecke in 3D abfliegen</button>
+  <button id="wind-map" type="button">Wind auf der Karte zeigen</button>
   <label>Gleitzahl deines Schirms
     <input id="ratio" type="number" min="1" max="20" step="0.1" value="8"></label>
   <label>Reserve über Gelände (m)
@@ -120,7 +121,7 @@
     <button id="undo" type="button" disabled>Letzten Punkt löschen</button>
     <button id="clear" type="button" disabled>Alles löschen</button>
   </div>
-  <p id="note">Ohne Auf- und Abwinde gerechnet, Wind nur, wenn du ihn einträgst. In Österreich sind die Geländehöhen genau, im Ausland sind Berge darin oft 35 m zu niedrig, manche über 85 m: Plan dort mehr Reserve ein. Seile und Bäume fehlen. Nur zur Planung.</p>
+  <p id="note">Ohne Auf- und Abwinde gerechnet, Wind nur, wenn du ihn einträgst. In Österreich sind die Geländehöhen genau, im Ausland sind Berge darin oft 35 m zu niedrig, manche über 85 m: Plan dort mehr Reserve ein. Seile und Bäume fehlen. Nur zur Planung. Die Farben der Windkarte zeigen die Stärke laut Modell, nicht, ob es fliegbar ist. Talwind, Lee und Böen stimmen dort oft nicht.</p>
 </aside>
 <script src="vendor/leaflet/leaflet.js"></script>
 <script src="geo.js"></script>
@@ -133,6 +134,8 @@
 <script src="peaks/index.js"></script>
 <script src="peaks.js"></script>
 <script src="relief.js"></script>
+<script src="wind.js"></script>
+<script src="windmap.js"></script>
 <script src="sun.js"></script>
 <script src="flight3d.js"></script>
 <script src="app.js"></script>
