@@ -20,20 +20,6 @@
     return ground < 1 ? null : { ratio: (ratio * ground) / speed, speed: ground };
   }
 
-  // Windvektoren auf verschiedenen Höhen: [{ h, from, speed }], dazwischen gemittelt.
-  function windAt(levels, h) {
-    const list = [...levels].sort((a, b) => a.h - b.h);
-    const vec = (l) => [l.speed * Math.sin(l.from * RAD), l.speed * Math.cos(l.from * RAD)];
-    const i = list.findIndex((l) => l.h >= h);
-    if (i <= 0) { // unter der tiefsten oder über der höchsten Fläche gilt die nächste
-      const l = i === 0 ? list[0] : list[list.length - 1];
-      return { from: l.from, speed: l.speed };
-    }
-    const a = list[i - 1], b = list[i], f = (h - a.h) / (b.h - a.h), p = vec(a), q = vec(b);
-    const x = p[0] + (q[0] - p[0]) * f, y = p[1] + (q[1] - p[1]) * f;
-    return { from: (Math.atan2(x, y) / RAD + 360) % 360, speed: Math.hypot(x, y) };
-  }
-
   // Wertung nach den Regeln des World XContest: freie Strecke über höchstens 3 Wendepunkte, flaches oder
   // FAI-Dreieck (kürzeste Seite mindestens 28 %), Lücke unter 20 %, unter 5 % gilt es als geschlossen.
   // Start, Ende und Wendepunkte dürfen auch mitten auf einem Abschnitt liegen, in Schritten von rund 1/60.
@@ -141,7 +127,7 @@
     return { path, dist: path.slice(1).reduce((sum, q, i) => sum + Geo.distance(path[i], q), 0) };
   }
 
-  const api = { bearing, overGround, windAt, score, faiAreas, shortest };
+  const api = { bearing, overGround, score, faiAreas, shortest };
   if (typeof module !== "undefined") module.exports = api;
   else root.Task = api;
 })(this);

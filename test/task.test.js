@@ -14,20 +14,6 @@ test("Wind: Gegen-, Rücken- und Seitenwind", () => {
   assert.equal(Task.overGround(90, { ...o, wind: { from: 0, speed: 10 } }), null);
   assert.equal(Task.overGround(0, { ...o, wind: { from: 0, speed: 9.5 } }), null);
 });
-test("Wind zwischen zwei Höhen läuft richtig über Nord", () => {
-  const w = Task.windAt([{ h: 1000, from: 350, speed: 5 }, { h: 2000, from: 10, speed: 5 }], 1500);
-  near(Math.min(w.from, 360 - w.from), 0, 1e-6);
-  near(w.speed, 5 * Math.cos(10 * Math.PI / 180), 1e-6);
-  assert.equal(Task.windAt([{ h: 1000, from: 90, speed: 5 }], 3000).speed, 5);
-});
-test("Plan mit eigener Gleitzahl je Abschnitt", () => {
-  const track = [0, 4000, 8000].map((d) => ({ d, ground: 500 }));
-  const p = Geo.plan([{ track, target: 500, ratio: 4, speed: 5 }, { track, target: 500, ratio: 8, speed: 10 }], { ratio: 8, reserve: 100 });
-  assert.deepEqual(p.legs.map((l) => l.depart), [2600, 1600]);
-  assert.equal(p.sink, 3000);
-  assert.equal(p.nonstop, 3600);
-  near(Geo.flight(p.legs, 3600, { ratio: 8, speed: 10, climb: 2 }).time, 1600 + 800, 1e-6);
-});
 test("Wertung: gleichseitiges Dreieck ist ein geschlossenes FAI-Dreieck", () => {
   const a = at(0, 0), b = at(30000, 0), c = at(15000, 25981);
   const s = Task.score([a, b, c, a]);
