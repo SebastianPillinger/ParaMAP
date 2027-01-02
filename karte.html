@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gleitwinkel-Karte – ParaMAP</title>
+<link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="flight3d.css">
+</head>
+<body>
+<main>
+  <div id="map"></div>
+  <figure id="profile-box" hidden>
+    <svg id="profile" role="img" aria-label="Höhenprofil mit nötigem Flugweg"></svg>
+    <figcaption><span class="key ground"></span>Gelände <span class="key need"></span>Nötiger Flugweg mit Reserve
+      <span class="key wing"></span>Dein Gleitweg ab Start
+      <span id="key-air" hidden><span class="key air"></span>Luftraum</span></figcaption>
+  </figure>
+</main>
+<aside id="panel">
+  <nav class="site-links"><a href="index.html">ParaMAP Startseite</a></nav>
+  <h1>Gleitwinkel-Karte</h1>
+  <p id="hint">Klick auf die Karte, um den Startpunkt zu setzen. Jeder weitere Klick verlängert die Linie.</p>
+  <p id="insert-hint" hidden>Zwischenpunkt: Klick auf die Linie oder zieh das Plus an die gewünschte Stelle.</p>
+  <p id="error" role="alert" hidden></p>
+  <section id="result" hidden>
+    <dl id="total"></dl>
+    <p id="verdict"></p>
+    <table id="plan">
+      <thead><tr><th>Abschnitt</th><th>Abflug mind.</th><th>Ankunft</th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <ul id="hits" aria-label="Lufträume auf der Strecke"></ul>
+  </section>
+  <button id="fly" type="button" disabled>Strecke in 3D abfliegen</button>
+  <button id="wind-map" type="button">Wind auf der Karte zeigen</button>
+  <label>Gleitzahl deines Schirms
+    <input id="ratio" type="number" min="1" max="20" step="0.1" value="8"></label>
+  <label>Reserve über Gelände (m)
+    <input id="reserve" type="number" min="0" max="2000" step="10" value="100"></label>
+  <details>
+    <summary>Wind und Tempo<span id="wind-short"></span></summary>
+    <label>Wind aus (Grad) <input id="wind-from" type="number" min="0" max="360" step="5" value="270"></label>
+    <label>Windstärke (km/h) <input id="wind-speed" type="number" min="0" max="100" step="1" value="0"></label>
+    <label>Fluggeschwindigkeit (km/h) <input id="speed" type="number" min="20" max="80" step="1" value="38"></label>
+    <label>Steigen in der Thermik (m/s) <input id="climb" type="number" min="0.1" max="10" step="0.1" value="2"></label>
+    <label>Vorhersage für <input id="when" type="datetime-local" step="3600"></label>
+    <button id="forecast" type="button" disabled>Wind aus der Vorhersage holen</button>
+    <p id="forecast-text" class="small" role="status"></p>
+    <p class="small">Ein Wert für die ganze Strecke, in Flughöhe über ihrer Mitte. Talwind, Lee und Auf- und Abwinde sind nicht dabei.
+      Vorhersage: <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo.com</a> (CC BY 4.0).</p>
+  </details>
+  <details>
+    <summary>Dreieck und Zylinder</summary>
+    <div class="buttons">
+      <button id="close-route" type="button" disabled>Zurück zum Start</button>
+      <button id="reverse" type="button" disabled>Strecke umkehren</button>
+    </div>
+    <label>FAI-Bereiche zeigen <input id="fai" type="checkbox"></label>
+    <p class="small">Setzt du den dritten Wendepunkt in einen grünen Bereich, wird es ein FAI-Dreieck.</p>
+    <label>Wendepunkte als Zylinder <input id="cylinders" type="checkbox"></label>
+    <p class="small">Den Radius stellst du unten bei jedem Punkt ein. Die gestrichelte Linie ist der kürzeste Weg. Höhen werden weiter entlang der Linie durch die Mittelpunkte gerechnet.</p>
+  </details>
+  <details>
+    <summary>Start- und Landeplätze<span id="sites-short"></span></summary>
+    <button id="sites-load" type="button">Für diesen Kartenausschnitt laden</button>
+    <p id="sites-text" class="small" role="status"></p>
+    <p class="small"><b class="site start">S</b> Startplatz, <b class="site land">L</b> Landeplatz. Antippen zeigt Windrichtung und Hinweise. Eingetragen von Freiwilligen in
+      <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>, also unvollständig: Ob du dort starten oder landen darfst, klär vor Ort.</p>
+  </details>
+  <details id="air">
+    <summary>Lufträume<span id="air-short"></span></summary>
+    <p id="air-text" class="small" role="status"></p>
+    <div class="buttons">
+      <button id="air-load" type="button">Luftraumdatei laden</button>
+      <button id="air-clear" type="button" hidden>Entfernen</button>
+    </div>
+    <p class="small">Die Datei für Österreich gibt es gratis bei
+      <a href="https://www.austrocontrol.at/piloten/vor_dem_flug/aim_produkte/luftraumstruktur" target="_blank" rel="noopener">Austro Control</a> (Format OpenAir).
+      Sie bleibt in deinem Browser. NOTAMs und kurzfristige Sperren fehlen darin: Prüf sie vor jedem Flug.</p>
+  </details>
+  <details>
+    <summary>Speichern, Teilen, Exportieren</summary>
+    <form id="save"><input id="save-name" type="text" maxlength="60" placeholder="Name der Strecke" aria-label="Name der Strecke">
+      <button type="submit" disabled>Speichern</button></form>
+    <ul id="saved"></ul>
+    <div class="buttons">
+      <button id="share" type="button" disabled>Link kopieren</button>
+      <button id="load" type="button">Datei öffnen</button>
+    </div>
+    <input id="share-link" type="text" readonly hidden aria-label="Link zur Strecke">
+    <div class="buttons">
+      <button data-export="cup" type="button" disabled>CUP</button>
+      <button data-export="gpx" type="button" disabled>GPX</button>
+      <button data-export="xctsk" type="button" disabled>XCTSK</button>
+      <button id="qr" type="button" disabled>QR-Code</button>
+    </div>
+    <div id="qr-box" hidden></div>
+    <p class="small">CUP ist für SeeYou und viele Fluginstrumente, GPX für GPS-Geräte und Handy-Apps, XCTSK und QR-Code sind für XCTrack. Öffnen geht mit denselben Dateien.</p>
+  </details>
+  <input id="file" type="file" hidden>
+  <fieldset id="kk7" hidden>
+    <legend>Thermik und Flugwege</legend>
+    <label>Jahreszeit <select id="season">
+      <option value="all">ganzes Jahr</option>
+      <option value="apr">Frühling</option>
+      <option value="jul">Sommer</option>
+      <option value="oct">Herbst</option>
+      <option value="jan">Winter</option>
+    </select></label>
+    <label>Tageszeit <select id="daytime">
+      <option value="all">ganzer Tag</option>
+      <option value="04">Vormittag</option>
+      <option value="07">Mittag</option>
+      <option value="10">Abend</option>
+    </select></label>
+    <p>Je röter, desto wahrscheinlicher ist Thermik und desto öfter wird dort geflogen. Ohne Farbe gibt es zu wenige Flugdaten.</p>
+  </fieldset>
+  <ol id="points"></ol>
+  <div id="buttons">
+    <button id="undo" type="button" disabled>Letzten Punkt löschen</button>
+    <button id="clear" type="button" disabled>Alles löschen</button>
+  </div>
+  <p id="note">Ohne Auf- und Abwinde gerechnet, Wind nur, wenn du ihn einträgst. In Österreich sind die Geländehöhen genau, im Ausland sind Berge darin oft 35 m zu niedrig, manche über 85 m: Plan dort mehr Reserve ein. Seile und Bäume fehlen. Nur zur Planung. Die Farben der Windkarte zeigen die Stärke laut Modell, nicht, ob es fliegbar ist. Talwind, Lee und Böen stimmen dort oft nicht.</p>
+  <nav class="site-links"><a href="impressum.html">Impressum</a> <a href="datenschutz.html">Datenschutz</a></nav>
+</aside>
+<script src="vendor/leaflet/leaflet.js"></script>
+<script src="geo.js"></script>
+<script src="task.js"></script>
+<script src="airspace.js"></script>
+<script src="files.js"></script>
+<script src="sites.js"></script>
+<script src="vendor/qrcode/qrcode.js"></script>
+<script src="elevation.js"></script>
+<script src="peaks/index.js"></script>
+<script src="peaks.js"></script>
+<script src="relief.js"></script>
+<script src="wind.js"></script>
+<script src="windmap.js"></script>
+<script src="sun.js"></script>
+<script src="flight3d.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

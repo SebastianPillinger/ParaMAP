@@ -6,6 +6,8 @@ Landkarte für Gleitschirmflieger. Punkte anklicken, sie werden zu einer Linie v
 
 Im Browser: https://sebastianpillinger.github.io/ParaMAP/
 
+Die Startseite erklärt alles kurz, die Karte selbst liegt in `karte.html`. Alte geteilte Links auf die Startseite öffnen weiter direkt die Karte.
+
 Oder das Repository herunterladen und `index.html` im Browser öffnen. Es braucht keine Installation, aber eine Internetverbindung.
 
 - **Klick** auf die Karte setzt einen Punkt, **Ziehen** verschiebt ihn.
@@ -71,6 +73,10 @@ Die Seite steht in keiner Verbindung zu Naviter oder XCTrack und enthält nichts
 - Höhen: [Terrain Tiles](https://registry.opendata.aws/terrain-tiles) ([Quellenangaben](https://github.com/tilezen/joerd/blob/master/docs/attribution.md))
 - [three.js](https://threejs.org) 0.188 (MIT), liegt in `vendor/`, erzeugt mit `tools/build_three.sh`
 - [Leaflet](https://leafletjs.com) 1.9.4 (BSD-2-Clause), liegt in `vendor/`
+
+## Impressum und Datenschutz
+
+Name, Wohnort und Kontakt stehen in `impressum.html` und `datenschutz.html`. Kommt ein neuer externer Dienst dazu oder überträgt die Karte etwas anderes, muss die Tabelle in `datenschutz.html` mitgeändert werden.
 
 ## Tests
 
