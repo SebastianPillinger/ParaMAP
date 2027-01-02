@@ -64,9 +64,12 @@ const airLayer = L.layerGroup();
 if (store.get("luftraum") !== "aus") airLayer.addTo(map);
 const siteLayer = L.layerGroup();
 if (store.get("plaetze") !== "aus") siteLayer.addTo(map);
+// Die Windkarte braucht einen Worker und damit die Webseite. Sie lädt einige MB, also nie von selbst.
+const windMap = windLayer({ store, below: $("wind-map"), when: () => Date.parse($("when").value) || Date.now() });
 const overlays = [
   { key: "gipfel", title: "Gipfelnamen", layer: peaks },
   ...(hosted ? [
+    { key: "wind", title: "Windvorhersage", layer: windMap },
     { key: "thermik", title: "Thermik", layer: thermals },
     { key: "flugwege", title: "Typische Flugwege", layer: skyways },
   ] : []),
@@ -95,6 +98,11 @@ const remember = (state) => (e) => {
 };
 map.on("overlayadd", remember("an"));
 map.on("overlayremove", remember("aus"));
+$("wind-map").hidden = !hosted;
+$("wind-map").onclick = () => (map.hasLayer(windMap) ? windMap.remove() : windMap.addTo(map));
+map.on("layeradd layerremove", ({ layer }) => {
+  if (layer === windMap) $("wind-map").textContent = `Wind auf der Karte ${map.hasLayer(windMap) ? "ausblenden" : "zeigen"}`;
+});
 map.attributionControl.addAttribution(
   'Gipfel: © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>, <a href="https://overturemaps.org">Overture Maps</a>');
 

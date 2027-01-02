@@ -56,6 +56,22 @@ select { padding: 4px; font: inherit; }
 button { font: inherit; padding: 7px 10px; border: 1px solid #8b97a3; border-radius: 4px; background: #f4f6f8; cursor: pointer; }
 button:disabled { opacity: .5; cursor: default; }
 #fly { width: 100%; margin-bottom: 14px; font-weight: 600; color: #fff; background: #1d7a46; border-color: #1d7a46; }
+#wind-map { width: 100%; margin-bottom: 14px; font-weight: 600; }
+.wind-box { width: 290px; max-width: calc(100vw - 20px); padding: 8px 10px; border-radius: 6px; background: #fffffff2; box-shadow: 0 1px 5px #0006; font: 13px/1.35 system-ui, sans-serif; color: #1c2733; cursor: default; }
+.wind-head { display: flex; gap: 6px; margin-bottom: 6px; }
+.wind-head select { flex: 1; min-width: 0; }
+.wind-head button { padding: 0 10px; font-size: 18px; }
+#panel .wind-box { width: 100%; max-width: none; margin-bottom: 14px; padding: 8px 10px; border: 1px solid #cfd6dd; box-shadow: none; font-size: 14px; }
+.wind-box label, #panel .wind-box label { margin: 0; display: grid; grid-template-columns: 1fr auto; }
+.wind-box output { font-weight: 600; font-variant-numeric: tabular-nums; }
+.wind-box input { grid-column: 1 / -1; width: 100%; margin: 4px 0 8px; }
+.wind-legend { height: 9px; border-radius: 3px; }
+.wind-scale { position: relative; height: 17px; font-size: 11px; color: #55616d; }
+.wind-scale span { position: absolute; transform: translateX(-50%); }
+.wind-scale span:first-child { transform: none; }
+.wind-scale .unit { right: 0; transform: none; }
+.wind-box p { margin: 2px 0 0; color: #55616d; }
+.wind-box p:empty { display: none; }
 #note { font-size: 13px; color: #55616d; }
 details { margin: 0 0 10px; border: 1px solid #cfd6dd; border-radius: 4px; }
 summary { padding: 8px 10px; font-weight: 600; cursor: pointer; }
